@@ -76,6 +76,9 @@ struct sqlfs_t
     uid_t uid;
     gid_t gid;
 #endif
+    /* link to the next live instance, so that unmount can close the
+     * connections of ALL threads, not only the calling thread's one */
+    struct sqlfs_t *next_instance;
 };
 
 
@@ -108,6 +111,15 @@ static const int VACUUM_FREE_PAGES_THRESHOLD = 25600; // HINT: (100*1024*1024)/4
 static pthread_key_t pthread_key;
 
 static int instance_count = 0;
+
+/* List of ALL live sqlfs instances (one per thread that used the VFS).
+ * It is protected by instance_list_mutex because instances are created
+ * and destroyed on different threads.
+ * unmount uses this list to close every thread's database connection.
+ * Without that, connections of other threads stay open forever and
+ * SQLite leaves the "-wal" and "-shm" files behind on the host disk. */
+static sqlfs_t *instance_list = NULL;
+static pthread_mutex_t instance_list_mutex = PTHREAD_MUTEX_INITIALIZER;
 
 static char default_db_file[PATH_MAX] = { 0 };
 
@@ -3513,75 +3525,126 @@ static void * sqlfs_t_init(const char *db_file, const char *password)
     // printf("pthread_setspecific:*****==> SET\n");
     pthread_setspecific(pthread_key, sql_fs);
     instance_count++;
+
+    /* remember this instance so that unmount can close it later,
+     * even when it belongs to another thread */
+    pthread_mutex_lock(&instance_list_mutex);
+    sql_fs->next_instance = instance_list;
+    instance_list = sql_fs;
+    pthread_mutex_unlock(&instance_list_mutex);
     // printf("uuuuuuu:005\n");
     return (void *) sql_fs;
 }
 
+/* Remove an instance from the global list and "claim" it.
+ * Returns 1 when this call removed the instance (the caller now owns it
+ * and must finalize it), 0 when somebody else (sqlfs_close_all()) already
+ * took it. The caller must hold instance_list_mutex. */
+static int instance_list_claim(sqlfs_t *sql_fs)
+{
+    sqlfs_t **link = &instance_list;
+    while (*link != NULL)
+    {
+        if (*link == sql_fs)
+        {
+            *link = sql_fs->next_instance;
+            return 1;
+        }
+        link = &((*link)->next_instance);
+    }
+    return 0;
+}
+
+/* Close one single instance (statements, WAL checkpoint, sqlite3_close).
+ *
+ * The caller must hold instance_list_mutex and must have claimed the
+ * instance before (instance_list_claim() or popping the list head).
+ *
+ * Holding the mutex also serializes the sqlite3_close() calls: when two
+ * connections of the same WAL database close at the same time, neither
+ * of them sees itself as the last connection, and SQLite would leave
+ * the "-wal" and "-shm" files behind on the host disk. */
+static void sqlfs_t_finalize_locked(sqlfs_t *sql_fs)
+{
+
+    //*DEBUG*// prepstmtcount(sql_fs->db);
+    int i;
+    for (i = 0; i < (int)(sizeof(sql_fs->stmts) / sizeof(sql_fs->stmts[0])); i++)
+    {
+        if (sql_fs->stmts[i])
+        {
+            // printf("sqlfs_t_finalize:sqlite3_finalize:%d\n", i);
+            int finalize_res = sqlite3_finalize(sql_fs->stmts[i]);
+            // printf("sqlfs_t_finalize:sqlite3_finalize:%d res=%d\n", i, finalize_res);
+        }
+    }
+
+    //*DEBUG*// prepstmtcount(sql_fs->db);
+    // printf("sqlfs_t_finalize:sqlite3_close trying to checkpoint WAL\n");
+    int wal_checkpoint_res = sqlite3_exec(sql_fs->db, "PRAGMA wal_checkpoint(TRUNCATE);", NULL, NULL, NULL);
+    //*DEBUG*// printf("sqlfs_t_finalize:sqlite3_close checkpoint WAL res %d\n", wal_checkpoint_res);
+
+    int free_pages = get_current_free_pages(sql_fs);
+    // printf("sqlfs_t_finalize:free_pages=%d\n", free_pages);
+    if (free_pages > VACUUM_FREE_PAGES_THRESHOLD)
+    {
+#if 0
+        // WARNING: this is experimental and also much slower
+        //          but it will keep your db file smaller after deleting large virtual files
+        //          !! USE AT YOUR OWN RISK !!
+        printf("sqlfs_t_finalize:sqlite3_close trying to vacuum\n");
+        int inc_vac_res = sqlite3_exec(sql_fs->db, "VACUUM;", NULL, NULL, NULL);
+        printf("sqlfs_t_finalize:sqlite3_close vacuum res %d\n", inc_vac_res);
+#endif
+    }
+
+    //*DEBUG*// prepstmtcount(sql_fs->db);
+    // printf("sqlfs_t_finalize:sqlite3_close ## %p\n", (void *)sql_fs->db);
+    int close_res = sqlite3_close(sql_fs->db);
+    //*DEBUG*// printf("sqlfs_t_finalize:sqlite3_close res %d\n", close_res);
+
+    const int retry_loops = 2;
+    const int retry_wait_ms = 30;
+    for (int w=0;w<retry_loops;w++) {
+        if (close_res == SQLITE_BUSY) {
+            usleep(retry_wait_ms * 1000); // HINT: wait some milliseconds and then try again
+            // printf("sqlfs_t_finalize:sqlite3_close ## %p\n", (void *)sql_fs->db);
+            close_res = sqlite3_close(sql_fs->db);
+            printf("sqlfs_t_finalize:sqlite3_close res %d\n", close_res);
+        } else {
+            break;
+        }
+    }
+
+    if (close_res != SQLITE_OK) {
+        printf("sqlfs_t_finalize:sqlite3_close PROBLEM (but the database will still be ok)\n");
+    }
+
+    free(sql_fs);
+    if (instance_count > 0)
+    {
+        instance_count--;
+    }
+}
+
+/* pthread destructor / manual close of ONE thread's instance.
+ * If sqlfs_close_all() already claimed this instance, do nothing:
+ * it is being freed (or already freed) by the unmounting thread. */
 static void sqlfs_t_finalize(void *arg)
 {
     //*DEBUG*// printf("sqlfs_t_finalize:start ...\n");
     sqlfs_t *sql_fs = (sqlfs_t *) arg;
-    if (sql_fs)
+    if (sql_fs == NULL)
     {
-        //*DEBUG*// prepstmtcount(sql_fs->db);
-        int i;
-        for (i = 0; i < (int)(sizeof(sql_fs->stmts) / sizeof(sql_fs->stmts[0])); i++)
-        {
-            if (sql_fs->stmts[i])
-            {
-                // printf("sqlfs_t_finalize:sqlite3_finalize:%d\n", i);
-                int finalize_res = sqlite3_finalize(sql_fs->stmts[i]);
-                // printf("sqlfs_t_finalize:sqlite3_finalize:%d res=%d\n", i, finalize_res);
-            }
-        }
-
-        //*DEBUG*// prepstmtcount(sql_fs->db);
-        // printf("sqlfs_t_finalize:sqlite3_close trying to checkpoint WAL\n");
-        int wal_checkpoint_res = sqlite3_exec(sql_fs->db, "PRAGMA wal_checkpoint(TRUNCATE);", NULL, NULL, NULL);
-        //*DEBUG*// printf("sqlfs_t_finalize:sqlite3_close checkpoint WAL res %d\n", wal_checkpoint_res);
-
-        int free_pages = get_current_free_pages(sql_fs);
-        // printf("sqlfs_t_finalize:free_pages=%d\n", free_pages);
-        if (free_pages > VACUUM_FREE_PAGES_THRESHOLD)
-        {
-#if 0
-            // WARNING: this is experimental and also much slower
-            //          but it will keep your db file smaller after deleting large virtual files
-            //          !! USE AT YOUR OWN RISK !!
-            printf("sqlfs_t_finalize:sqlite3_close trying to vacuum\n");
-            int inc_vac_res = sqlite3_exec(sql_fs->db, "VACUUM;", NULL, NULL, NULL);
-            printf("sqlfs_t_finalize:sqlite3_close vacuum res %d\n", inc_vac_res);
-#endif
-        }
-
-        //*DEBUG*// prepstmtcount(sql_fs->db);
-        // printf("sqlfs_t_finalize:sqlite3_close ## %p\n", (void *)sql_fs->db);
-        int close_res = sqlite3_close(sql_fs->db);
-        //*DEBUG*// printf("sqlfs_t_finalize:sqlite3_close res %d\n", close_res);
-
-        const int retry_loops = 2;
-        const int retry_wait_ms = 30;
-        for (int w=0;w<retry_loops;w++) {
-            if (close_res == SQLITE_BUSY) {
-                usleep(retry_wait_ms * 1000); // HINT: wait some milliseconds and then try again
-                // printf("sqlfs_t_finalize:sqlite3_close ## %p\n", (void *)sql_fs->db);
-                close_res = sqlite3_close(sql_fs->db);
-                printf("sqlfs_t_finalize:sqlite3_close res %d\n", close_res);
-            } else {
-                break;
-            }
-        }
-
-        if (close_res != SQLITE_OK) {
-            printf("sqlfs_t_finalize:sqlite3_close PROBLEM (but the database will still be ok)\n");
-        }
-
-        free(sql_fs);
-        if (instance_count > 0)
-        {
-            instance_count--;
-        }
+        return;
     }
+
+    pthread_mutex_lock(&instance_list_mutex);
+    if (instance_list_claim(sql_fs))
+    {
+        sqlfs_t_finalize_locked(sql_fs);
+    }
+    pthread_mutex_unlock(&instance_list_mutex);
     //*DEBUG*// printf("sqlfs_t_finalize:finished\n");
 }
 
@@ -3715,6 +3778,39 @@ int sqlfs_close(sqlfs_t *sqlfs)
 {
     sqlfs_destroy();
     sqlfs_t_finalize(sqlfs);
+    return !instance_count; // its an error if still instances left
+}
+
+/* Close the database connections of ALL threads, not only one instance.
+ *
+ * Every thread that touches the VFS gets its own sqlfs instance (its own
+ * sqlite3 connection, see get_sqlfs()). Closing only one of them leaves
+ * the other connections open, and SQLite then keeps the "-wal" and
+ * "-shm" files on the host disk, because those files are only removed
+ * when the LAST connection closes cleanly.
+ *
+ * This is meant for unmount: the application must have stopped all VFS
+ * activity before calling it. After it returns, the pthread key is
+ * deleted (sqlfs_destroy()), so no thread can reach a freed instance. */
+int sqlfs_close_all(void)
+{
+    /* one mutex for the whole loop: claiming and closing happen without
+     * interruption, so a thread that exits at the same time cannot
+     * finalize the same instance a second time */
+    pthread_mutex_lock(&instance_list_mutex);
+    while (instance_list != NULL)
+    {
+        /* claim the first instance and close it; the loop always makes
+         * progress because the head is removed here */
+        sqlfs_t *inst = instance_list;
+        instance_list = inst->next_instance;
+        sqlfs_t_finalize_locked(inst);
+    }
+    pthread_mutex_unlock(&instance_list_mutex);
+
+    /* delete the pthread key and zero the cached password, exactly like
+     * sqlfs_close() does for a single instance */
+    sqlfs_destroy();
     return !instance_count; // its an error if still instances left
 }
 
