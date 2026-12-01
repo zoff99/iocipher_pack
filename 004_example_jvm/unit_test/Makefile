@@ -5,12 +5,16 @@ all: run
 
 compile_test:
 	@echo ">> Compiling IOCipher Unit Test files..."
-	javac -cp "$(IOCIPHER_JAR):." IOCipherUnitTest.java Test*.java
+	# -encoding UTF-8: some test files contain UTF-8 characters, so the
+	# suite must also compile on systems with a non-UTF-8 default encoding.
+	# ../LargeFileScanner.java: the scanner helper lives in the parent dir.
+	javac -encoding UTF-8 -cp "$(IOCIPHER_JAR):.:.." IOCipherUnitTest.java Test*.java ../LargeFileScanner.java
 
 run: compile_test
 	@echo ">> Running IOCipher Unit Tests..."
 	# Enable assertions (-ea) and increase heap size (-Xmx512m) for stress tests
-	java -ea -Xmx512m -cp ".:$(IOCIPHER_JAR)" IOCipherUnitTest
+	# ".." on the classpath makes LargeFileScanner (parent dir) loadable.
+	java -ea -Xmx512m -cp ".:..:$(IOCIPHER_JAR)" IOCipherUnitTest
 
 clean:
 	@echo ">> Cleaning up..."

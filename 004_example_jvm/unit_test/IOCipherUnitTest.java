@@ -50,6 +50,7 @@ public class IOCipherUnitTest {
         TestListFiles.run();
         TestSpecialCharactersInPaths.run();
         TestLargeFileReadWrite.run();
+        TestLargeFileScanner.run();
         TestFileAttributes.run();
         TestFilePathMethods.run();
         TestFileFilters.run();
