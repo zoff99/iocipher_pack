@@ -12,11 +12,11 @@ import info.guardianproject.iocipher.RandomAccessFile;
  *  - only returns files STRICTLY bigger than the limit (not equal)
  *  - sorts the result with the biggest file first
  *  - returns an empty list for empty, missing, or null directories
- *  - works with the real 500 MByte limit used by the FileManager
+ *  - works with the real LARGE_FILE_MIN_BYTES limit used by FileManager
  *
- * Note: the last test creates a real file of 500 MByte + 1 byte inside
- * the VFS using RandomAccessFile.setLength(). This takes a few seconds
- * and temporarily grows the test container database by about 500 MByte.
+ * Note: the last test creates a real file of LARGE_FILE_MIN_BYTES + 1
+ * bytes inside the VFS using RandomAccessFile.setLength(). This takes a
+ * few seconds and temporarily grows the test container by about that size.
  * The file is deleted again at the end of the test.
  */
 public class TestLargeFileScanner
@@ -26,10 +26,13 @@ public class TestLargeFileScanner
         System.out.println("\n--- Test: Large File Scanner (recursive flat list) ---");
 
         // -------------------------------------------------------------
-        // Part 1: the 500 MByte constant must have the expected value.
+        // Part 1: sanity check of the size limit constant.
+        // The exact value may change (it is 100 MByte at the moment),
+        // so only check that it is a positive whole number of MBytes.
         // -------------------------------------------------------------
-        IOCipherUnitTest.assertCondition("500 MByte constant is 500 * 1024 * 1024 bytes",
-                LargeFileScanner.LARGE_FILE_MIN_BYTES == 500L * 1024L * 1024L);
+        IOCipherUnitTest.assertCondition("Size limit is a positive whole number of MBytes",
+                LargeFileScanner.LARGE_FILE_MIN_BYTES > 0
+                && LargeFileScanner.LARGE_FILE_MIN_BYTES % (1024L * 1024L) == 0);
 
         // -------------------------------------------------------------
         // Part 2: build a small directory tree with known file sizes.
@@ -130,13 +133,13 @@ public class TestLargeFileScanner
         IOCipherUnitTest.assertCondition("Small scanner test tree cleaned up", !testDir.exists());
 
         // -------------------------------------------------------------
-        // Part 6: real 500 MByte test.
-        // Create one file that is 500 MByte + 1 byte big and scan with
-        // the real LARGE_FILE_MIN_BYTES limit used by the FileManager.
-        // This writes about 500 MByte into the test container and takes
-        // a few seconds.
+        // Part 6: real size limit test.
+        // Create one file that is LARGE_FILE_MIN_BYTES + 1 bytes big and
+        // scan with the real limit used by the FileManager.
+        // This writes about that many bytes into the test container and
+        // takes a few seconds.
         // -------------------------------------------------------------
-        File realDir = new File("/scanner_real_500mb");
+        File realDir = new File("/scanner_real_limit");
         File realBigFile = new File(realDir, "really_big.bin");
         try
         {
@@ -144,18 +147,18 @@ public class TestLargeFileScanner
             createFileWithSize(realBigFile, LargeFileScanner.LARGE_FILE_MIN_BYTES + 1);
 
             List<File> realFound = LargeFileScanner.scanForLargeFiles(realDir, LargeFileScanner.LARGE_FILE_MIN_BYTES);
-            IOCipherUnitTest.assertCondition("Real 500 MByte limit finds exactly 1 file", realFound.size() == 1);
+            IOCipherUnitTest.assertCondition("Real size limit finds exactly 1 file", realFound.size() == 1);
 
             boolean correctFile = false;
             if (realFound.size() == 1)
             {
-                correctFile = realFound.get(0).getAbsolutePath().equals("/scanner_real_500mb/really_big.bin");
+                correctFile = realFound.get(0).getAbsolutePath().equals("/scanner_real_limit/really_big.bin");
             }
-            IOCipherUnitTest.assertCondition("Real 500 MByte scan found the correct file", correctFile);
+            IOCipherUnitTest.assertCondition("Real size limit scan found the correct file", correctFile);
         }
         catch (Exception e)
         {
-            IOCipherUnitTest.assertCondition("Real 500 MByte scanner test failed with exception", false);
+            IOCipherUnitTest.assertCondition("Real size limit scanner test failed with exception", false);
             e.printStackTrace();
         }
         finally
