@@ -231,7 +231,14 @@ static void VirtualFileSystem_unmount(JNIEnv *env, jobject obj) {
         // Zoff: since I am using this in java on the main thread, this is now only a warning
         //       be careful and know what you are using, when using this pachted version!
     }
-    sqlfs_close(sqlfs);
+    /* Close the connections of ALL threads, not only the marker instance.
+     * Every thread that used the VFS has its own connection (WAL mode).
+     * If any of them stays open, SQLite keeps the "-wal" and "-shm" files
+     * next to the container on the host disk, even after unmount.
+     * sqlfs_close_all() also deletes the pthread key and zeroes the
+     * cached password, just like sqlfs_close() did before.
+     * (same fix as in linux_jni/c_src/info_guardianproject_iocipher_VirtualFileSystem.c) */
+    sqlfs_close_all();
     sqlfs = NULL;
 }
 
