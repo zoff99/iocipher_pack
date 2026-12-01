@@ -1131,8 +1131,17 @@ public class FileManager {
             return;
         }
 
+        // In the "Large Files" flat list the selected files can come from
+        // different directories, so warn the user about that explicitly.
+        String confirmMessage = "Are you sure you want to permanently delete the selected items?";
+        if (largeFilesModeActive)
+        {
+            confirmMessage = "Are you sure you want to permanently delete these " + rows.length
+                    + " large files?\nThey may be located in different directories of the VFS.";
+        }
+
         int result = JOptionPane.showConfirmDialog(gui,
-                "Are you sure you want to permanently delete the selected items?",
+                confirmMessage,
                 "Delete Files", JOptionPane.YES_NO_OPTION, JOptionPane.WARNING_MESSAGE);
                 
         if (result == JOptionPane.YES_OPTION) {
@@ -1160,20 +1169,53 @@ public class FileManager {
                     SwingUtilities.invokeLater(() -> {
                         System.out.println("DEBUG: Deletion complete. Refreshing UI.");
                         overlayUI.stop(); // Hide the overlay
-                        if (tableLayer != null) tableLayer.repaint();
-                        refreshCurrentDirectory();
+                        if (tableLayer != null)
+                        {
+                            tableLayer.repaint();
+                        }
+                        refreshAfterDelete();
                     });
                 } catch (Exception e) {
                     System.out.println("DEBUG: Error during deletion: " + e.getMessage());
                     e.printStackTrace();
                     SwingUtilities.invokeLater(() -> {
                         overlayUI.stop(); // Hide the overlay on error too
-                        if (tableLayer != null) tableLayer.repaint();
+                        if (tableLayer != null)
+                        {
+                            tableLayer.repaint();
+                        }
                         showErrorMessage("Error deleting files: " + e.getMessage(), "Delete Error");
+                        refreshAfterDelete();
                     });
                 }
             });
             deleteThread.start();
+        }
+    }
+
+    /**
+     * Refreshes the file list after a deletion.
+     *
+     * In the "Large Files" flat list view we scan the whole VFS again,
+     * so the deleted files disappear from the list and the flat view
+     * stays active. In the normal view we just refresh the current
+     * directory (which also leaves the flat list view if it was on).
+     */
+    private void refreshAfterDelete()
+    {
+        if (largeFilesModeActive)
+        {
+            // If the file shown in the details panel was deleted,
+            // clear the details panel.
+            if (currentlyDisplayedFile != null && !currentlyDisplayedFile.exists())
+            {
+                clearFileDetails();
+            }
+            startLargeFilesScan();
+        }
+        else
+        {
+            refreshCurrentDirectory();
         }
     }
 
