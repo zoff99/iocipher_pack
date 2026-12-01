@@ -119,6 +119,16 @@ public class FileManager {
     // FIX: Track the currently displayed file to clear details if it gets deleted or renamed
     private info.guardianproject.iocipher.File currentlyDisplayedFile = null;
 
+    // ------------------------------------------------------------------
+    // "Large Files" feature state:
+    // When largeFilesModeActive is true, the table shows one flat list
+    // of ALL files larger than 500 MByte from the WHOLE VFS, instead of
+    // the contents of a single directory.
+    // ------------------------------------------------------------------
+    private boolean largeFilesModeActive = false;
+    private javax.swing.JToggleButton largeFilesButton;
+    private LargeFileScanWorker largeFileScanWorker = null;
+
     private javax.swing.JLayer<JScrollPane> tableLayer;
     private OverlayUI overlayUI;
 
@@ -149,6 +159,14 @@ public class FileManager {
         JButton deleteBtn = new JButton("Delete");
         deleteBtn.addActionListener(e -> deleteFile());
         toolBar.add(deleteBtn);
+        toolBar.addSeparator();
+
+        // "Large Files" toggle: shows ALL files bigger than 500 MByte
+        // from the whole VFS as one flat list (see LargeFileScanner).
+        largeFilesButton = new javax.swing.JToggleButton("Large Files (> 500 MB)");
+        largeFilesButton.setToolTipText("Recursively scan the whole VFS and show all files larger than 500 MByte as one flat list. Click again to go back to normal browsing.");
+        largeFilesButton.addActionListener(e -> onLargeFilesButtonClicked());
+        toolBar.add(largeFilesButton);
         toolBar.addSeparator();
 
         readableCheckBox = new JCheckBox("Read");
@@ -190,6 +208,14 @@ public class FileManager {
             
             info.guardianproject.iocipher.File selectedFile = (info.guardianproject.iocipher.File) userObj;
             System.out.println("DEBUG: Tree node selected: " + selectedFile.getAbsolutePath());
+
+            // Clicking any tree node leaves the "Large Files" flat list
+            // view and goes back to normal directory browsing.
+            if (largeFilesModeActive)
+            {
+                stopLargeFilesMode();
+            }
+
             current_vfs_dir = selectedFile;
             setFileDetails(selectedFile, true);
             
@@ -549,6 +575,13 @@ public class FileManager {
 
     private void refreshCurrentDirectory() {
         System.out.println("DEBUG: refreshCurrentDirectory() called");
+
+        // A normal directory refresh always leaves the "Large Files" view.
+        if (largeFilesModeActive)
+        {
+            stopLargeFilesMode();
+        }
+
         if (current_vfs_dir == null) {
             System.out.println("DEBUG: current_vfs_dir is null, aborting refresh");
             return;
@@ -1162,6 +1195,180 @@ public class FileManager {
             System.out.println("DEBUG: Failed to delete: " + f.getAbsolutePath());
         } else {
             System.out.println("DEBUG: Successfully deleted: " + f.getAbsolutePath());
+        }
+    }
+
+    // ------------------------------------------------------------------
+    // "Large Files" view:
+    // Recursively scans the WHOLE virtual filesystem and shows every
+    // file larger than 500 MByte in the table as one single flat list
+    // (no tree). The directory tree on the left stays untouched;
+    // clicking any tree node leaves this special view again.
+    // ------------------------------------------------------------------
+
+    private void onLargeFilesButtonClicked()
+    {
+        if (largeFilesButton.isSelected())
+        {
+            // Button was switched ON: scan the whole VFS.
+            startLargeFilesScan();
+        }
+        else
+        {
+            // Button was switched OFF: go back to normal browsing.
+            stopLargeFilesMode();
+            refreshCurrentDirectory();
+        }
+    }
+
+    private void startLargeFilesScan()
+    {
+        System.out.println("DEBUG: Starting recursive scan for files larger than "
+                + LargeFileScanner.LARGE_FILE_MIN_BYTES + " bytes.");
+        largeFilesModeActive = true;
+
+        // If an older scan is still running, cancel it so its result
+        // cannot overwrite the result of this newer scan later.
+        if (largeFileScanWorker != null)
+        {
+            largeFileScanWorker.cancel(true);
+        }
+
+        // Show busy indicators while the background scan is running.
+        progressBar.setIndeterminate(true);
+        progressBar.setString("Scanning whole VFS for large files ...");
+        progressBar.setVisible(true);
+        tree.setEnabled(false);
+        overlayUI.start();
+        if (tableLayer != null)
+        {
+            tableLayer.repaint();
+        }
+
+        largeFileScanWorker = new LargeFileScanWorker();
+        largeFileScanWorker.execute();
+    }
+
+    private void stopLargeFilesMode()
+    {
+        largeFilesModeActive = false;
+        if (largeFilesButton != null)
+        {
+            largeFilesButton.setSelected(false);
+        }
+
+        // Restore the normal column widths of the directory view
+        // (the flat list view uses wider Path and Size columns).
+        setColumnWidth(0, 700); // Name
+        setColumnWidth(1, 140); // Path
+        setColumnWidth(2, 70);  // Size
+        setColumnWidth(3, 120); // Last Modified
+
+        if (largeFileScanWorker != null)
+        {
+            // Stop a scan that is still running. A cancelled worker
+            // does not clean up the UI itself (see done() below),
+            // so the busy indicators are removed here.
+            largeFileScanWorker.cancel(true);
+            largeFileScanWorker = null;
+
+            progressBar.setIndeterminate(false);
+            progressBar.setVisible(false);
+            progressBar.setValue(0);
+            progressBar.setString(null);
+            tree.setEnabled(true);
+            overlayUI.stop();
+            if (tableLayer != null)
+            {
+                tableLayer.repaint();
+            }
+        }
+    }
+
+    /**
+     * Background worker that scans the whole VFS for large files.
+     * doInBackground() runs on a worker thread (slow VFS work),
+     * done() runs on the Event Dispatch Thread (safe UI updates).
+     */
+    private class LargeFileScanWorker extends SwingWorker<List<info.guardianproject.iocipher.File>, Void>
+    {
+        @Override
+        protected List<info.guardianproject.iocipher.File> doInBackground() throws Exception
+        {
+            // Always start at the root, so the WHOLE VFS is scanned.
+            info.guardianproject.iocipher.File rootDir = new info.guardianproject.iocipher.File("/");
+            return LargeFileScanner.scanForLargeFiles(rootDir, LargeFileScanner.LARGE_FILE_MIN_BYTES);
+        }
+
+        @Override
+        protected void done()
+        {
+            // If a newer scan has replaced this one, or this scan was
+            // cancelled, do nothing. The newer scan (or the code that
+            // cancelled us) takes care of the UI.
+            if (largeFileScanWorker != this)
+            {
+                System.out.println("DEBUG: Old large files scan finished. Ignoring result.");
+                return;
+            }
+
+            // Clean up the busy indicators.
+            progressBar.setIndeterminate(false);
+            progressBar.setVisible(false);
+            progressBar.setValue(0);
+            progressBar.setString(null);
+            tree.setEnabled(true);
+            overlayUI.stop();
+            if (tableLayer != null)
+            {
+                tableLayer.repaint();
+            }
+
+            // The user may have left the "Large Files" view while the
+            // scan was running. In that case the result is ignored, so
+            // it cannot overwrite the directory listing shown now.
+            if (!largeFilesModeActive)
+            {
+                System.out.println("DEBUG: Large files scan finished after leaving the view. Ignoring result.");
+                return;
+            }
+
+            try
+            {
+                List<info.guardianproject.iocipher.File> largeFiles = get();
+                System.out.println("DEBUG: Large files scan found " + largeFiles.size() + " files.");
+
+                // Show the flat list in the normal file table. The table
+                // already has a "Path" column, so every row shows the
+                // full path of the file inside the VFS.
+                setTableData(largeFiles.toArray(new info.guardianproject.iocipher.File[0]));
+
+                // In the flat list the full path and the size matter most,
+                // so give those columns more room than in the normal view.
+                // stopLargeFilesMode() restores the normal widths again.
+                setColumnWidth(0, 260); // Name
+                setColumnWidth(1, 420); // Path
+                setColumnWidth(2, 90);  // Size
+                setColumnWidth(3, 170); // Last Modified
+
+                if (largeFiles.isEmpty())
+                {
+                    JOptionPane.showMessageDialog(gui,
+                            "No files larger than 500 MByte were found in the whole VFS.",
+                            "Large Files", JOptionPane.INFORMATION_MESSAGE);
+                }
+            }
+            catch (Exception e)
+            {
+                System.out.println("DEBUG: Error while scanning for large files: " + e.getMessage());
+                e.printStackTrace();
+                showThrowable(e);
+
+                // Fall back to the normal directory view so the UI
+                // stays in a consistent state.
+                stopLargeFilesMode();
+                refreshCurrentDirectory();
+            }
         }
     }
 
