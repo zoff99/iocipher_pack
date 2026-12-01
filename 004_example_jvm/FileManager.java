@@ -122,7 +122,7 @@ public class FileManager {
     // ------------------------------------------------------------------
     // "Large Files" feature state:
     // When largeFilesModeActive is true, the table shows one flat list
-    // of ALL files larger than 500 MByte from the WHOLE VFS, instead of
+    // of ALL files larger than 100 MByte from the WHOLE VFS, instead of
     // the contents of a single directory.
     // ------------------------------------------------------------------
     private boolean largeFilesModeActive = false;
@@ -161,10 +161,10 @@ public class FileManager {
         toolBar.add(deleteBtn);
         toolBar.addSeparator();
 
-        // "Large Files" toggle: shows ALL files bigger than 500 MByte
+        // "Large Files" toggle: shows ALL files bigger than 100 MByte
         // from the whole VFS as one flat list (see LargeFileScanner).
-        largeFilesButton = new javax.swing.JToggleButton("Large Files (> 500 MB)");
-        largeFilesButton.setToolTipText("Recursively scan the whole VFS and show all files larger than 500 MByte as one flat list. Click again to go back to normal browsing.");
+        largeFilesButton = new javax.swing.JToggleButton("Large Files (> 100 MB)");
+        largeFilesButton.setToolTipText("Recursively scan the whole VFS and show all files larger than 100 MByte as one flat list. Click again to go back to normal browsing.");
         largeFilesButton.addActionListener(e -> onLargeFilesButtonClicked());
         toolBar.add(largeFilesButton);
         toolBar.addSeparator();
@@ -1243,7 +1243,7 @@ public class FileManager {
     // ------------------------------------------------------------------
     // "Large Files" view:
     // Recursively scans the WHOLE virtual filesystem and shows every
-    // file larger than 500 MByte in the table as one single flat list
+    // file larger than 100 MByte in the table as one single flat list
     // (no tree). The directory tree on the left stays untouched;
     // clicking any tree node leaves this special view again.
     // ------------------------------------------------------------------
@@ -1396,7 +1396,7 @@ public class FileManager {
                 if (largeFiles.isEmpty())
                 {
                     JOptionPane.showMessageDialog(gui,
-                            "No files larger than 500 MByte were found in the whole VFS.",
+                            "No files larger than 100 MByte were found in the whole VFS.",
                             "Large Files", JOptionPane.INFORMATION_MESSAGE);
                 }
             }

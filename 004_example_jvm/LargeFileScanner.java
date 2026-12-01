@@ -26,12 +26,12 @@ public class LargeFileScanner
      * A file must be strictly LARGER than this value to be listed.
      * A file that is exactly this size is NOT listed.
      *
-     * 500 MByte = 500 * 1024 * 1024 bytes.
+     * 100 MByte = 100 * 1024 * 1024 bytes.
      *
      * The "L" behind each number tells Java to calculate with "long"
      * values, so the multiplication cannot overflow.
      */
-    public static final long LARGE_FILE_MIN_BYTES = 500L * 1024L * 1024L;
+    public static final long LARGE_FILE_MIN_BYTES = 100L * 1024L * 1024L;
 
     /**
      * Scans startDir and ALL of its subdirectories (recursively) and
