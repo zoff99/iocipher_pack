@@ -79,6 +79,10 @@ struct sqlfs_t
     /* link to the next live instance, so that unmount can close the
      * connections of ALL threads, not only the calling thread's one */
     struct sqlfs_t *next_instance;
+    /* set to 1 by whoever finalizes this instance (under
+     * instance_list_mutex). Guarantees exactly-once finalization:
+     * the pthread destructor and sqlfs_close_all() race safely. */
+    int finalized;
 };
 
 
@@ -3536,11 +3540,11 @@ static void * sqlfs_t_init(const char *db_file, const char *password)
     return (void *) sql_fs;
 }
 
-/* Remove an instance from the global list and "claim" it.
- * Returns 1 when this call removed the instance (the caller now owns it
- * and must finalize it), 0 when somebody else (sqlfs_close_all()) already
- * took it. The caller must hold instance_list_mutex. */
-static int instance_list_claim(sqlfs_t *sql_fs)
+/* Unlink an instance from the global list, if it is still in there.
+ * Instances that failed during sqlfs_t_init() were never listed, so
+ * "not found" is normal and must NOT skip the free() below.
+ * The caller must hold instance_list_mutex. */
+static void instance_list_remove(sqlfs_t *sql_fs)
 {
     sqlfs_t **link = &instance_list;
     while (*link != NULL)
@@ -3548,17 +3552,17 @@ static int instance_list_claim(sqlfs_t *sql_fs)
         if (*link == sql_fs)
         {
             *link = sql_fs->next_instance;
-            return 1;
+            return;
         }
         link = &((*link)->next_instance);
     }
-    return 0;
 }
 
 /* Close one single instance (statements, WAL checkpoint, sqlite3_close).
  *
- * The caller must hold instance_list_mutex and must have claimed the
- * instance before (instance_list_claim() or popping the list head).
+ * The caller must hold instance_list_mutex and must have set
+ * inst->finalized = 1 before (see sqlfs_t_finalize() and
+ * sqlfs_close_all()), so every instance is closed exactly once.
  *
  * Holding the mutex also serializes the sqlite3_close() calls: when two
  * connections of the same WAL database close at the same time, neither
@@ -3628,8 +3632,10 @@ static void sqlfs_t_finalize_locked(sqlfs_t *sql_fs)
 }
 
 /* pthread destructor / manual close of ONE thread's instance.
- * If sqlfs_close_all() already claimed this instance, do nothing:
- * it is being freed (or already freed) by the unmounting thread. */
+ * The finalized flag (set under the mutex) makes this exactly-once:
+ * if sqlfs_close_all() already finalized this instance, do nothing.
+ * Instances that failed inside sqlfs_t_init() were never listed, but
+ * their flag is still 0, so they are finalized and freed here too. */
 static void sqlfs_t_finalize(void *arg)
 {
     //*DEBUG*// printf("sqlfs_t_finalize:start ...\n");
@@ -3640,10 +3646,14 @@ static void sqlfs_t_finalize(void *arg)
     }
 
     pthread_mutex_lock(&instance_list_mutex);
-    if (instance_list_claim(sql_fs))
+    if (sql_fs->finalized)
     {
-        sqlfs_t_finalize_locked(sql_fs);
+        pthread_mutex_unlock(&instance_list_mutex);
+        return;
     }
+    sql_fs->finalized = 1;
+    instance_list_remove(sql_fs);
+    sqlfs_t_finalize_locked(sql_fs);
     pthread_mutex_unlock(&instance_list_mutex);
     //*DEBUG*// printf("sqlfs_t_finalize:finished\n");
 }
@@ -3800,11 +3810,15 @@ int sqlfs_close_all(void)
     pthread_mutex_lock(&instance_list_mutex);
     while (instance_list != NULL)
     {
-        /* claim the first instance and close it; the loop always makes
-         * progress because the head is removed here */
+        /* take the first instance; the loop always makes progress
+         * because the head is removed here */
         sqlfs_t *inst = instance_list;
         instance_list = inst->next_instance;
-        sqlfs_t_finalize_locked(inst);
+        if (!inst->finalized)
+        {
+            inst->finalized = 1;
+            sqlfs_t_finalize_locked(inst);
+        }
     }
     pthread_mutex_unlock(&instance_list_mutex);
 
