@@ -346,6 +346,20 @@ static void VirtualFileSystem_execSQL(JNIEnv *env, jobject obj, jstring javaSql)
     }
 }
 
+/* "Compact Database" like DB Browser for SQLite: commit pending work,
+ * VACUUM, truncate the WAL. Reclaims space of deleted files while the
+ * VFS stays mounted. Other threads' writes block briefly and may need
+ * a retry under heavy load. See sqlfs_compact() in sqlfs.c. */
+static void VirtualFileSystem_compact(JNIEnv *env, jobject obj) {
+    if (!requireMounted(env, obj))
+        return;
+    int r = sqlfs_compact(0);
+    if (r != 0) {
+        snprintf(msg, MAX_MSG_LEN, "compact failed, SQLite error %d", r);
+        jniThrowException(env, "java/lang/IllegalStateException", msg);
+    }
+}
+
 static JNINativeMethod sMethods[] = {
     {"getContainerPath", "()Ljava/lang/String;", (void *)VirtualFileSystem_getContainerPath},
     {"setContainerPath", "(Ljava/lang/String;)V", (void *)VirtualFileSystem_setContainerPath},
@@ -362,6 +376,7 @@ static JNINativeMethod sMethods[] = {
     {"iocipherVersion", "()Ljava/lang/String;", (void *)VirtualFileSystem_iocipherVersion},
     {"rawQuery", "(Ljava/lang/String;)Ljava/lang/String;", (void *)VirtualFileSystem_rawQuery},
     {"execSQL", "(Ljava/lang/String;)V", (void *)VirtualFileSystem_execSQL},
+    {"compact", "()V", (void *)VirtualFileSystem_compact},
 };
 
 int register_info_guardianproject_iocipher_VirtualFileSystem(JNIEnv* env) {

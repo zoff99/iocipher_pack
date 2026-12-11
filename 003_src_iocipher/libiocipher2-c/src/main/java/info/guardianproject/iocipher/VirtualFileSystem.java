@@ -383,4 +383,14 @@ public class VirtualFileSystem {
      * transaction. Throws IllegalArgumentException on SQL errors.
      */
     public native void execSQL(String sql);
+
+    /**
+     * "Compact Database" like DB Browser for SQLite: commits this
+     * thread's pending transaction, then VACUUMs the container and
+     * truncates the WAL. Reclaims disk space of deleted virtual files
+     * while the VFS stays mounted. Other threads' writes block for the
+     * duration and may fail with a busy error under heavy load - retry
+     * them. Call from a background thread for large containers.
+     */
+    public native void compact();
 }
