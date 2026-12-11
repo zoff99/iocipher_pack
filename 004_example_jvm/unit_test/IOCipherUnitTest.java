@@ -72,9 +72,10 @@ public class IOCipherUnitTest {
         TestThreadBombing.run();
 
         // =============================================
-        // Raw SQL (new JNI API)
+        // Raw SQL and Compact (new JNI APIs)
         // =============================================
         TestRawSql.run();
+        TestCompact.run();
 
         // Must run LAST: it unmounts and remounts the shared container
         // to check that no -wal / -shm files are left behind.
