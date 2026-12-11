@@ -14,7 +14,7 @@ import javax.crypto.SecretKey;
  */
 public class VirtualFileSystem {
 
-    final public static String IOCIPHER_JNI_VERSION = "1.0.37";
+    final public static String IOCIPHER_JNI_VERSION = "1.0.38";
 
     /**
      * Empty dbFile results in an in memory database

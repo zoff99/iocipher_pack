@@ -81,7 +81,7 @@ allprojects {
 
 add to your module `build.gradle`<br>
 ```
-implementation 'com.github.zoff99:pkgs_guardianprojectIOCipher:1.0.37'
+implementation 'com.github.zoff99:pkgs_guardianprojectIOCipher:1.0.38'
 ```
 
 then see
