@@ -3885,6 +3885,36 @@ int sqlfs_exec_sql(sqlfs_t *sqlfs, const char *sql, char **errmsg)
     return sqlite3_exec(s->db, sql, NULL, NULL, errmsg);
 }
 
+/* Append s to out as a JSON string: double quotes plus escaping.
+ * SQLite's %Q cannot be used here: it produces SQL-style SINGLE quotes
+ * and does not escape double quotes or backslashes, which is not JSON.
+ * Control characters become \u00xx. UTF-8 bytes pass through unchanged. */
+static void append_json_string(sqlite3_str *out, const char *s)
+{
+    sqlite3_str_appendchar(out, 1, '"');
+    if (s)
+    {
+        for (const unsigned char *p = (const unsigned char *)s; *p; p++)
+        {
+            switch (*p)
+            {
+                case '"':  sqlite3_str_appendall(out, "\\\""); break;
+                case '\\': sqlite3_str_appendall(out, "\\\\"); break;
+                case '\n': sqlite3_str_appendall(out, "\\n"); break;
+                case '\r': sqlite3_str_appendall(out, "\\r"); break;
+                case '\t': sqlite3_str_appendall(out, "\\t"); break;
+                default:
+                    if (*p < 0x20)
+                        sqlite3_str_appendf(out, "\\u%04x", (unsigned)*p);
+                    else
+                        sqlite3_str_appendchar(out, 1, (char)*p);
+                    break;
+            }
+        }
+    }
+    sqlite3_str_appendchar(out, 1, '"');
+}
+
 /* Run a query (SELECT / PRAGMA) and return ALL result rows as one JSON
  * array string, e.g. [{"count(*)":3}]. Column names become object keys,
  * BLOBs are rendered as "<blob N bytes>". Returns NULL on error.
@@ -3916,7 +3946,8 @@ char *sqlfs_query_json(sqlfs_t *sqlfs, const char *sql)
             if (c)
                 sqlite3_str_appendall(out, ",");
             const char *name = sqlite3_column_name(stmt, c);
-            sqlite3_str_appendf(out, "%Q:", name ? name : "?");
+            append_json_string(out, name ? name : "?");
+            sqlite3_str_appendall(out, ":");
             switch (sqlite3_column_type(stmt, c))
             {
                 case SQLITE_INTEGER:
@@ -3932,8 +3963,12 @@ char *sqlfs_query_json(sqlfs_t *sqlfs, const char *sql)
                     sqlite3_str_appendf(out, "\"<blob %d bytes>\"", sqlite3_column_bytes(stmt, c));
                     break;
                 default:
-                    sqlite3_str_appendf(out, "%Q", (const char *)sqlite3_column_text(stmt, c));
+                {
+                    /* column_text can return NULL on out-of-memory */
+                    const char *txt = (const char *)sqlite3_column_text(stmt, c);
+                    append_json_string(out, txt ? txt : "");
                     break;
+                }
             }
         }
         sqlite3_str_appendall(out, "}");
