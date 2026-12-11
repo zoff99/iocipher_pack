@@ -3833,6 +3833,94 @@ void sqlfs_detach_thread(void)
     sqlfs_t_finalize(pthread_getspecific(pthread_key));
 }
 
+/* --------------------------------------------------------------------------
+ * Raw SQL access and online compaction ("Compact Database")
+ * -------------------------------------------------------------------------- */
+
+/* Run arbitrary SQL on the calling thread's VFS connection.
+ * Returns SQLITE_OK (0) on success, an SQLite error code otherwise.
+ * If errmsg is non-NULL, *errmsg receives the error text on failure;
+ * release it with sqlfs_free_string().
+ * NOTE: if the calling thread is inside sqlfs_begin_transaction(), the SQL
+ * runs inside that transaction. VACUUM cannot run inside a transaction. */
+int sqlfs_exec_sql(sqlfs_t *sqlfs, const char *sql, char **errmsg)
+{
+    sqlfs_t *s = get_sqlfs(sqlfs);
+    if (!s)
+        return SQLITE_ERROR;
+    return sqlite3_exec(s->db, sql, NULL, NULL, errmsg);
+}
+
+/* Run a query (SELECT / PRAGMA) and return ALL result rows as one JSON
+ * array string, e.g. [{"count(*)":3}]. Column names become object keys,
+ * BLOBs are rendered as "<blob N bytes>". Returns NULL on error.
+ * Release the result with sqlfs_free_string(). */
+char *sqlfs_query_json(sqlfs_t *sqlfs, const char *sql)
+{
+    sqlfs_t *s = get_sqlfs(sqlfs);
+    if (!s)
+        return NULL;
+    sqlite3_stmt *stmt = NULL;
+    int r = sqlite3_prepare_v2(s->db, sql, -1, &stmt, NULL);
+    if (r != SQLITE_OK)
+    {
+        show_msg(stderr, "%s\n", sqlite3_errmsg(s->db));
+        return NULL;
+    }
+
+    sqlite3_str *out = sqlite3_str_new(s->db);
+    sqlite3_str_appendall(out, "[");
+    int ncols = sqlite3_column_count(stmt);
+    int row = 0;
+    while ((r = sql_step(stmt)) == SQLITE_ROW)
+    {
+        if (row++)
+            sqlite3_str_appendall(out, ",");
+        sqlite3_str_appendall(out, "{");
+        for (int c = 0; c < ncols; c++)
+        {
+            if (c)
+                sqlite3_str_appendall(out, ",");
+            const char *name = sqlite3_column_name(stmt, c);
+            sqlite3_str_appendf(out, "%Q:", name ? name : "?");
+            switch (sqlite3_column_type(stmt, c))
+            {
+                case SQLITE_INTEGER:
+                    sqlite3_str_appendf(out, "%lld", sqlite3_column_int64(stmt, c));
+                    break;
+                case SQLITE_FLOAT:
+                    sqlite3_str_appendf(out, "%f", sqlite3_column_double(stmt, c));
+                    break;
+                case SQLITE_NULL:
+                    sqlite3_str_appendall(out, "null");
+                    break;
+                case SQLITE_BLOB:
+                    sqlite3_str_appendf(out, "\"<blob %d bytes>\"", sqlite3_column_bytes(stmt, c));
+                    break;
+                default:
+                    sqlite3_str_appendf(out, "%Q", (const char *)sqlite3_column_text(stmt, c));
+                    break;
+            }
+        }
+        sqlite3_str_appendall(out, "}");
+    }
+    sqlite3_str_appendall(out, "]");
+    sqlite3_finalize(stmt);
+    if (r != SQLITE_DONE)
+    {
+        show_msg(stderr, "%s\n", sqlite3_errmsg(s->db));
+        sqlite3_str_free(out);
+        return NULL;
+    }
+    return sqlite3_str_finish(out);
+}
+
+/* Release strings returned by sqlfs_query_json() and errmsg from
+ * sqlfs_exec_sql(). Keeps callers (e.g. JNI) free of sqlite3.h. */
+void sqlfs_free_string(char *s)
+{
+    sqlite3_free(s);
+}
 
 #ifdef HAVE_LIBFUSE
 
