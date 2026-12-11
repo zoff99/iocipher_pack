@@ -3833,6 +3833,40 @@ void sqlfs_detach_thread(void)
     sqlfs_t_finalize(pthread_getspecific(pthread_key));
 }
 
+/* "Compact Database" the same way DB Browser for SQLite does it
+ * (VacuumDialog::accept): commit pending work first (releaseAllSavepoints),
+ * then a plain in-place VACUUM on the open connection. Reclaims the space
+ * of deleted virtual files while the VFS stays mounted.
+ * Because IOCipher runs in WAL mode, a wal_checkpoint(TRUNCATE) follows so
+ * the host container file shrinks immediately and WAL space is freed.
+ * Other threads' writes block for the duration (WAL single writer) and may
+ * get SQLITE_BUSY / -EBUSY under heavy load - callers should retry.
+ * Returns SQLITE_OK (0) on success. */
+int sqlfs_compact(sqlfs_t *sqlfs)
+{
+    sqlfs_t *s = get_sqlfs(sqlfs);
+    if (!s)
+        return SQLITE_ERROR;
+    /* VACUUM cannot run from within a transaction: commit this thread's
+     * pending transaction first, like DB4S releases all savepoints.
+     * commit_transaction() returns BUSY without lowering the level, so
+     * return on BUSY instead of looping forever. Every other outcome
+     * lowers transaction_level by one, so this loop always ends. */
+    while (s->transaction_level > 0)
+    {
+        if (commit_transaction(s, 1) == SQLITE_BUSY)
+            return SQLITE_BUSY;
+    }
+    int r = sqlite3_exec(s->db, "VACUUM;", NULL, NULL, NULL);
+    if (r == SQLITE_OK)
+    {
+        /* best effort: may not fully truncate while another thread holds a
+         * read transaction; that is not an error */
+        sqlite3_exec(s->db, "PRAGMA wal_checkpoint(TRUNCATE);", NULL, NULL, NULL);
+    }
+    return r;
+}
+
 /* --------------------------------------------------------------------------
  * Raw SQL access and online compaction ("Compact Database")
  * -------------------------------------------------------------------------- */
