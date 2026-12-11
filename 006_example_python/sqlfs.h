@@ -112,6 +112,13 @@ extern "C" {
      * no open connection keeps the "-wal" / "-shm" files alive */
     int sqlfs_close_all(void);
     void sqlfs_detach_thread();
+    /* raw SQL access on the calling thread's VFS connection */
+    int sqlfs_exec_sql(sqlfs_t *sqlfs, const char *sql, char **errmsg);
+    char *sqlfs_query_json(sqlfs_t *sqlfs, const char *sql);
+    void sqlfs_free_string(char *s);
+    /* "Compact Database" (DB Browser for SQLite style): commit pending work,
+     * VACUUM, wal_checkpoint(TRUNCATE). Safe to call while mounted. */
+    int sqlfs_compact(sqlfs_t *sqlfs);
     /* since the password gets cooked down to 256 bits, 512 chars is plenty */
 #   define MAX_PASSWORD_LENGTH 512
 #ifdef HAVE_LIBSQLCIPHER
