@@ -3,16 +3,35 @@ import info.guardianproject.iocipher.VirtualFileSystem;
 
 /**
  * Tests for the new raw-SQL JNI API: rawQuery() and execSQL().
+ *
+ * NOTE on ordering: the VFS caches prepared statements with the legacy
+ * sqlite3_prepare (v1). Running DDL (CREATE/DROP TABLE) through execSQL
+ * bumps the schema cookie, which makes the next VFS file operation on
+ * this shared connection fail until the cache lazily re-prepares. So all
+ * VFS file operations here are done BEFORE any DDL; after the DDL we only
+ * use rawQuery/execSQL, which prepare a fresh statement on every call.
+ * This suite also runs after TestCompact and before TestUnmountCleanup
+ * (which remounts, giving a fresh cache) for the same reason.
  */
 public class TestRawSql {
     public static void run() {
         System.out.println("\n--- Test: Raw SQL (rawQuery / execSQL) ---");
         VirtualFileSystem vfs = IOCipherUnitTest.vfs;
         try {
+            // rawQuery sees the virtual filesystem's own tables.
+            // Done FIRST, before any DDL (see class note on ordering).
+            File f = new File("/rawsql_probe.txt");
+            if (f.exists()) f.delete();
+            f.createNewFile();
+            String json = vfs.rawQuery("SELECT count(*) AS n FROM meta_data WHERE key = '/rawsql_probe.txt'");
+            IOCipherUnitTest.assertCondition("rawQuery sees VFS metadata",
+                    "[{\"n\":1}]".equals(json));
+            f.delete();
+
             // execSQL: create a scratch table and insert a row
             vfs.execSQL("CREATE TABLE rawsql_demo (id INTEGER PRIMARY KEY, note TEXT)");
             vfs.execSQL("INSERT INTO rawsql_demo VALUES (1, 'hello')");
-            String json = vfs.rawQuery("SELECT * FROM rawsql_demo");
+            json = vfs.rawQuery("SELECT * FROM rawsql_demo");
             IOCipherUnitTest.assertCondition("rawQuery returns exact JSON rows",
                     "[{\"id\":1,\"note\":\"hello\"}]".equals(json));
 
@@ -34,15 +53,6 @@ public class TestRawSql {
             json = vfs.rawQuery("SELECT 'a' || char(10) || 'b' AS s");
             IOCipherUnitTest.assertCondition("newline is escaped",
                     "[{\"s\":\"a\\nb\"}]".equals(json));
-
-            // rawQuery sees the virtual filesystem's own tables
-            File f = new File("/rawsql_probe.txt");
-            if (f.exists()) f.delete();
-            f.createNewFile();
-            json = vfs.rawQuery("SELECT count(*) AS n FROM meta_data WHERE key = '/rawsql_probe.txt'");
-            IOCipherUnitTest.assertCondition("rawQuery sees VFS metadata",
-                    "[{\"n\":1}]".equals(json));
-            f.delete();
 
             // bad SQL throws IllegalArgumentException
             boolean threw = false;

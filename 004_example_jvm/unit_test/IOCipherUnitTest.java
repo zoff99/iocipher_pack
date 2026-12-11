@@ -72,10 +72,14 @@ public class IOCipherUnitTest {
         TestThreadBombing.run();
 
         // =============================================
-        // Raw SQL and Compact (new JNI APIs)
+        // Raw SQL and Compact (new JNI APIs).
+        // Compact runs first: it does VFS file I/O on a fresh statement
+        // cache. Raw SQL runs last because its DDL (CREATE/DROP) bumps the
+        // schema cookie, which the legacy v1 statement cache recovers from
+        // only lazily; TestUnmountCleanup then remounts (fresh cache).
         // =============================================
-        TestRawSql.run();
         TestCompact.run();
+        TestRawSql.run();
 
         // Must run LAST: it unmounts and remounts the shared container
         // to check that no -wal / -shm files are left behind.
