@@ -71,6 +71,11 @@ public class IOCipherUnitTest {
         TestOpenFileDeleteParent.run();
         TestThreadBombing.run();
 
+        // =============================================
+        // Raw SQL (new JNI API)
+        // =============================================
+        TestRawSql.run();
+
         // Must run LAST: it unmounts and remounts the shared container
         // to check that no -wal / -shm files are left behind.
         TestUnmountCleanup.run();
