@@ -365,4 +365,22 @@ public class VirtualFileSystem {
      */
     public native void completeTransaction();
 
+
+    /**
+     * Run a handcrafted SQL query (SELECT or PRAGMA) on the underlying
+     * SQLCipher database and return all result rows as a JSON array
+     * string, for example: [{"count(*)":3}]
+     * Use LIMIT for big tables: the whole result is built in memory.
+     * Runs on the calling thread's database connection.
+     */
+    public native String rawQuery(String sql);
+
+    /**
+     * Run handcrafted SQL (CREATE/INSERT/UPDATE/DELETE/PRAGMA) on the
+     * underlying SQLCipher database. Warning: wrong SQL can damage the
+     * virtual filesystem, so only run SQL you understand.
+     * If this thread is inside beginTransaction(), the SQL joins that
+     * transaction. Throws IllegalArgumentException on SQL errors.
+     */
+    public native void execSQL(String sql);
 }

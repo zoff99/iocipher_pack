@@ -266,6 +266,60 @@ static jstring VirtualFileSystem_iocipherVersion(JNIEnv *env, jobject obj) {
 }
 
 
+/* ===== raw SQL access: implementations live in sqlfs.c ===== */
+
+/* Throw IllegalStateException and return 0 when the VFS is not mounted. */
+static jboolean requireMounted(JNIEnv *env, jobject obj) {
+    if (!VirtualFileSystem_isMounted(env, obj)) {
+        jniThrowException(env, "java/lang/IllegalStateException", "VFS is not mounted!");
+        return 0;
+    }
+    return 1;
+}
+
+/* Run a SELECT or PRAGMA and return the rows as a JSON array string. */
+static jstring VirtualFileSystem_rawQuery(JNIEnv *env, jobject obj, jstring javaSql) {
+    if (!requireMounted(env, obj))
+        return NULL;
+    if (javaSql == NULL) {
+        jniThrowException(env, "java/lang/NullPointerException", "sql must not be null");
+        return NULL;
+    }
+    const char *sql = env->GetStringUTFChars(javaSql, NULL);
+    if (sql == NULL)
+        return NULL; /* out of memory, exception is already pending */
+    char *json = sqlfs_query_json(0, sql);
+    env->ReleaseStringUTFChars(javaSql, sql);
+    if (json == NULL) {
+        jniThrowException(env, "java/lang/IllegalArgumentException", "SQL query failed");
+        return NULL;
+    }
+    jstring ret = env->NewStringUTF(json);
+    sqlfs_free_string(json);
+    return ret;
+}
+
+/* Run any other SQL (CREATE/INSERT/UPDATE/DELETE/PRAGMA). */
+static void VirtualFileSystem_execSQL(JNIEnv *env, jobject obj, jstring javaSql) {
+    if (!requireMounted(env, obj))
+        return;
+    if (javaSql == NULL) {
+        jniThrowException(env, "java/lang/NullPointerException", "sql must not be null");
+        return;
+    }
+    const char *sql = env->GetStringUTFChars(javaSql, NULL);
+    if (sql == NULL)
+        return; /* out of memory, exception is already pending */
+    char *err = NULL;
+    int r = sqlfs_exec_sql(0, sql, &err);
+    env->ReleaseStringUTFChars(javaSql, sql);
+    if (r != 0) {
+        snprintf(msg, MAX_MSG_LEN, "SQL error %d: %s", r, err ? err : "unknown");
+        sqlfs_free_string(err);
+        jniThrowException(env, "java/lang/IllegalArgumentException", msg);
+    }
+}
+
 static JNINativeMethod sMethods[] = {
     {"getContainerPath", "()Ljava/lang/String;", (void *)VirtualFileSystem_getContainerPath},
     {"setContainerPath", "(Ljava/lang/String;)V", (void *)VirtualFileSystem_setContainerPath},
@@ -280,6 +334,8 @@ static JNINativeMethod sMethods[] = {
     {"completeTransaction", "()V", (void *)VirtualFileSystem_completeTransaction},
     {"sqlfsVersion", "()Ljava/lang/String;", (void *)VirtualFileSystem_sqlfsVersion},
     {"iocipherVersion", "()Ljava/lang/String;", (void *)VirtualFileSystem_iocipherVersion},
+    {"rawQuery", "(Ljava/lang/String;)Ljava/lang/String;", (void *)VirtualFileSystem_rawQuery},
+    {"execSQL", "(Ljava/lang/String;)V", (void *)VirtualFileSystem_execSQL},
 };
 int register_info_guardianproject_iocipher_VirtualFileSystem(JNIEnv* env) {
     jclass cls = env->FindClass("info/guardianproject/iocipher/VirtualFileSystem");
