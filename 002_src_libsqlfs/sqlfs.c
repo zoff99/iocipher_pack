@@ -88,6 +88,12 @@ struct sqlfs_t
 
 #define INDEX 0
 
+/* Cached statements are prepared with sqlite3_prepare_v2 (not the old
+ * v1): v2 makes sqlite3_step() automatically re-prepare the statement
+ * when the database schema changes. With v1, any schema change (a DDL
+ * statement run via sqlfs_exec_sql, or a VACUUM from sqlfs_compact on
+ * another connection) made the next step of each cached statement fail
+ * once, which surfaced as spurious EIO / ENOENT from VFS operations. */
 #define SQLITE3_PREPARE(a, b, c, d, e) \
     stmt = get_sqlfs(sqlfs)->stmts[INDEX];\
     r = SQLITE_OK; \
@@ -102,7 +108,7 @@ struct sqlfs_t
     else \
         r = ~SQLITE_OK; \
     if (r != SQLITE_OK) \
-        r = sqlite3_prepare((a), (b), (c), (d), (e)); \
+        r = sqlite3_prepare_v2((a), (b), (c), (d), (e)); \
     if (r == SQLITE_OK) \
         get_sqlfs(sqlfs)->stmts[INDEX] = stmt; \
     else \

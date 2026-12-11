@@ -208,13 +208,10 @@ static bool t_compact_while_reader_thread(void) {
 
     T_ASSERT_INT_EQ(rc, 0, "compact while another thread reads");
     T_ASSERT_TRUE(ra.reads > 0, "reader made progress");
-    /* Known libsqlfs limitation, not a compact bug: cached statements are
-     * prepared with sqlite3_prepare (v1). If VACUUM commits in the tiny
-     * window between the sqlite3_expired() check and sqlite3_step(), that
-     * one read can fail with a spurious -ENOENT; the next read re-prepares
-     * and succeeds. Allow a couple of such transients, but require that
-     * the reader keeps making progress and recovers immediately. */
-    T_ASSERT_TRUE(ra.errors <= 2, "at most rare transient errors during compact");
+    /* Cached statements use sqlite3_prepare_v2, so sqlite3_step() silently
+     * re-prepares them when sqlfs_compact's VACUUM changes the schema on
+     * another connection. WAL readers therefore never fail or block. */
+    T_ASSERT_INT_EQ(ra.errors, 0, "WAL readers are never blocked by compact");
     T_ASSERT_TRUE(ra.reads > 350, "reader keeps making progress during compact");
 
     char buf[8] = {0};
