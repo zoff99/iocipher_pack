@@ -23,7 +23,7 @@
 
 #include "JNIHelp.h"
 
-#define IOCIPHER_VERSION "1.0.0"
+#define IOCIPHER_VERSION "1.0.1"
 
 char dbFileName[PATH_MAX] = { 0 };
 

@@ -13,7 +13,7 @@
 #include <errno.h>
 #include <libgen.h>
 
-#define IOCIPHER_VERSION   "1.0.0"
+#define IOCIPHER_VERSION   "1.0.1"
 
 // yes, dbFileName is a duplicate of default_db_file in sqlfs.c
 char dbFileName[PATH_MAX] = { 0 };
