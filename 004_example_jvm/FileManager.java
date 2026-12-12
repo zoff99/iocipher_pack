@@ -133,9 +133,10 @@ public class FileManager {
     // "Compact DB" feature state:
     // compactWorker is non-null while a background compact is running.
     // It also guards against starting a second compact at the same time.
+    // static (like vfs) so main() can check it before unmount on exit.
     // ------------------------------------------------------------------
     private JButton compactButton;
-    private CompactWorker compactWorker = null;
+    private static CompactWorker compactWorker = null;
 
     private javax.swing.JLayer<JScrollPane> tableLayer;
     private OverlayUI overlayUI;
@@ -1904,6 +1905,17 @@ public class FileManager {
                 public void windowClosing(WindowEvent we) {
                     int result = JOptionPane.showConfirmDialog(f, "Close the application?", "Confirm Exit", JOptionPane.YES_NO_OPTION);
                     if (result == JOptionPane.YES_OPTION) {
+                        // A background compact must finish before unmount:
+                        // unmount closes all VFS connections, and closing
+                        // them mid-VACUUM could crash the native code.
+                        if (compactWorker != null)
+                        {
+                            JOptionPane.showMessageDialog(f,
+                                    "A database compact is still running.\n"
+                                    + "Please wait until it finishes, then close again.",
+                                    "Compact DB", JOptionPane.WARNING_MESSAGE);
+                            return;
+                        }
                         System.out.println("DEBUG: Application closing. Tearing down VFS...");
                         tearDown();
                         threadPool.shutdown();
