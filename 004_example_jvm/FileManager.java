@@ -129,6 +129,14 @@ public class FileManager {
     private javax.swing.JToggleButton largeFilesButton;
     private LargeFileScanWorker largeFileScanWorker = null;
 
+    // ------------------------------------------------------------------
+    // "Compact DB" feature state:
+    // compactWorker is non-null while a background compact is running.
+    // It also guards against starting a second compact at the same time.
+    // ------------------------------------------------------------------
+    private JButton compactButton;
+    private CompactWorker compactWorker = null;
+
     private javax.swing.JLayer<JScrollPane> tableLayer;
     private OverlayUI overlayUI;
 
@@ -167,6 +175,15 @@ public class FileManager {
         largeFilesButton.setToolTipText("Recursively scan the whole VFS and show all files larger than 100 MByte as one flat list. Click again to go back to normal browsing.");
         largeFilesButton.addActionListener(e -> onLargeFilesButtonClicked());
         toolBar.add(largeFilesButton);
+        toolBar.addSeparator();
+
+        // "Compact DB": reclaims the disk space of deleted files
+        // (VACUUM), like "Compact Database" in DB Browser for SQLite.
+        // The slow work runs on a background thread (see CompactWorker).
+        compactButton = new JButton("Compact DB");
+        compactButton.setToolTipText("Reclaim the disk space of deleted files. The database stays mounted and usable while it is compacted.");
+        compactButton.addActionListener(e -> onCompactButtonClicked());
+        toolBar.add(compactButton);
         toolBar.addSeparator();
 
         readableCheckBox = new JCheckBox("Read");
@@ -1411,6 +1428,131 @@ public class FileManager {
                 stopLargeFilesMode();
                 refreshCurrentDirectory();
             }
+        }
+    }
+
+    // ------------------------------------------------------------------
+    // "Compact DB" button:
+    // Runs the new VirtualFileSystem.compact() (VACUUM + WAL truncate)
+    // on a background thread, so the UI never freezes. The container
+    // stays mounted; only the host database file shrinks.
+    // ------------------------------------------------------------------
+
+    private void onCompactButtonClicked()
+    {
+        // A compact is already running: ignore extra clicks.
+        if (compactWorker != null)
+        {
+            return;
+        }
+
+        // compact() needs a mounted VFS (it throws otherwise).
+        if (vfs == null || !vfs.isMounted())
+        {
+            showErrorMessage("The virtual file system is not mounted.", "Compact DB");
+            return;
+        }
+
+        int result = JOptionPane.showConfirmDialog(gui,
+                "Compact the database now?\n\n"
+                + "This reclaims the disk space of deleted files.\n"
+                + "It can take a while for large databases, and other\n"
+                + "operations may have to wait or be retried meanwhile.",
+                "Compact DB", JOptionPane.YES_NO_OPTION, JOptionPane.QUESTION_MESSAGE);
+        if (result != JOptionPane.YES_OPTION)
+        {
+            return;
+        }
+
+        // Remember the host container size, so done() can report
+        // how much disk space was reclaimed.
+        long sizeBefore = new java.io.File(dbfilename).length();
+
+        // Show busy indicators (same pattern as the large files scan).
+        compactButton.setEnabled(false);
+        progressBar.setIndeterminate(true);
+        progressBar.setString("Compacting database ...");
+        progressBar.setVisible(true);
+        tree.setEnabled(false);
+        overlayUI.start();
+        if (tableLayer != null)
+        {
+            tableLayer.repaint();
+        }
+
+        compactWorker = new CompactWorker(sizeBefore);
+        compactWorker.execute();
+    }
+
+    /**
+     * Background worker that compacts the database.
+     * doInBackground() runs on a worker thread (slow VFS work),
+     * done() runs on the Event Dispatch Thread (safe UI updates).
+     */
+    private class CompactWorker extends SwingWorker<Void, Void>
+    {
+        private final long sizeBefore;
+
+        public CompactWorker(long sizeBefore)
+        {
+            this.sizeBefore = sizeBefore;
+        }
+
+        @Override
+        protected Void doInBackground()
+        {
+            // compact() commits pending work, runs VACUUM and truncates
+            // the WAL. It throws IllegalStateException on any error.
+            vfs.compact();
+            return null;
+        }
+
+        @Override
+        protected void done()
+        {
+            // Clean up the busy indicators first, so the UI is always
+            // restored, even when compact() failed.
+            compactWorker = null;
+            compactButton.setEnabled(true);
+            progressBar.setIndeterminate(false);
+            progressBar.setVisible(false);
+            progressBar.setValue(0);
+            progressBar.setString(null);
+            tree.setEnabled(true);
+            overlayUI.stop();
+            if (tableLayer != null)
+            {
+                tableLayer.repaint();
+            }
+
+            try
+            {
+                // get() re-throws any error from doInBackground().
+                get();
+            }
+            catch (Exception e)
+            {
+                System.out.println("DEBUG: Compact failed: " + e.getMessage());
+                e.printStackTrace();
+                showThrowable(e);
+                return;
+            }
+
+            // Report how much disk space the compact reclaimed.
+            long sizeAfter = new java.io.File(dbfilename).length();
+            long reclaimed = sizeBefore - sizeAfter;
+            if (reclaimed < 0)
+            {
+                reclaimed = 0;
+            }
+            System.out.println("DEBUG: Compact done. Container size "
+                    + sizeBefore + " -> " + sizeAfter + " bytes.");
+            JOptionPane.showMessageDialog(gui,
+                    "Database compacted.\n\n"
+                    + "Container size before: " + formatSize(sizeBefore) + "\n"
+                    + "Container size after: " + formatSize(sizeAfter) + "\n"
+                    + "Reclaimed: " + formatSize(reclaimed),
+                    "Compact DB", JOptionPane.INFORMATION_MESSAGE);
         }
     }
 
