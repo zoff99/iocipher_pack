@@ -11,7 +11,9 @@
 #include <fcntl.h>
 #include <limits.h>
 #include <pthread.h>
+#include <signal.h>
 #include <stdint.h>
+#include <sys/resource.h>
 #include <sys/wait.h>
 #include <unistd.h>
 #include "sqlite3.h"
@@ -600,6 +602,47 @@ static bool t_inode_is_unique_in_second_database(void)
 
 /* ---- errors of the database ---- */
 
+/* The host does not let any file grow. This is like a full disk. The data
+ * can not be stored, so write must not report success. */
+static bool t_write_with_full_disk_reports_error(void)
+{
+    static char data[50000];
+    struct rlimit limit;
+    struct stat st;
+
+    setup();
+    write_text("/a.txt", "hello");
+    T_ASSERT_INT_EQ(stat(DB "-wal", &st), 0, "size of the wal file");
+    signal(SIGXFSZ, SIG_IGN);
+    getrlimit(RLIMIT_FSIZE, &limit);
+    limit.rlim_cur = (rlim_t)st.st_size + 10000;
+    setrlimit(RLIMIT_FSIZE, &limit);
+    int written = sqlfs_proc_write(fs, "/big.bin", data, sizeof(data), 0,
+                                   CREATE_FLAGS);
+    limit.rlim_cur = limit.rlim_max;
+    setrlimit(RLIMIT_FSIZE, &limit);
+
+    T_ASSERT_TRUE(file_has_text("/a.txt", "hello"), "old file is unchanged");
+    T_ASSERT_INT_NE(sqlfs_proc_access(fs, "/big.bin", F_OK), 0, "was not stored");
+    T_ASSERT_TRUE(written < 0, "write must report an error");
+    teardown();
+    return true;
+}
+
+/* A database error while a file is made shorter stopped the whole app. The
+ * data of the file is gone here, this gives the same error. */
+static bool t_truncate_with_missing_data_does_not_crash(void)
+{
+    static char data[20000];
+
+    setup();
+    sqlfs_proc_write(fs, "/a.bin", data, sizeof(data), 0, CREATE_FLAGS);
+    sqlfs_exec_sql(fs, "DELETE FROM value_data", NULL);
+    sqlfs_proc_truncate(fs, "/a.bin", 9000);
+    teardown();
+    return true;
+}
+
 /* open a database in a directory that does not exist */
 static bool t_failed_open_does_not_leak_memory(void)
 {
@@ -728,6 +771,8 @@ int main(void)
     SUITE_END();
 
     TEST_SUITE("errors of the database");
+    RUN_ISOLATED(t_write_with_full_disk_reports_error);
+    RUN_ISOLATED(t_truncate_with_missing_data_does_not_crash);
     RUN_ISOLATED(t_failed_open_does_not_leak_memory);
     SUITE_END();
 

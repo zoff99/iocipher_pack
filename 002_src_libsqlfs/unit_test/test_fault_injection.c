@@ -704,6 +704,132 @@ static bool t_all_following_calls_fail(void)
 }
 
 /* ============================================================
+ *  Tests: an operation is done completely or not at all
+ * ============================================================ */
+
+/* These operations start and finish transactions on their own. Then it
+ * depends on the caller what is stored. */
+static bool controls_transaction(int operation)
+{
+    int (*function)(void) = operations[operation].function;
+    return function == do_transaction || function == do_break_transaction
+           || function == do_compact;
+}
+
+/* All files and their data as one string. Without the times and the inode
+ * numbers, because these are different every time. */
+static char *get_all_content(void)
+{
+    return sqlfs_query_json(fs,
+        "SELECT m.key, m.type, m.mode, m.uid, m.gid, m.size, "
+        "(SELECT count(*) || ' ' || sum(length(data_block)) "
+        " FROM value_data v WHERE v.key = m.key) AS data "
+        "FROM meta_data m ORDER BY m.key");
+}
+
+/* Let every call fail once. If the operation reports an error, then nothing
+ * may have changed. If it reports success, then everything must be done. */
+static bool check_all_or_nothing(int kinds, int repeat, int code)
+{
+    int wrong_errors = 0;
+    int wrong_successes = 0;
+
+    setup();
+    for (int i = 0; i < OPERATION_COUNT; i++)
+    {
+        if (controls_transaction(i))
+        {
+            continue;
+        }
+
+        /* what the database looks like before and after the operation */
+        create_test_files();
+        char *before = get_all_content();
+        operations[i].function();
+        char *after = get_all_content();
+
+        for (int call = 1; call < MAX_CALLS; call++)
+        {
+            create_test_files();
+            start_faults(kinds, call, repeat, code);
+            int rc = operations[i].function();
+            stop_faults();
+            if (fault_hit_count == 0)
+            {
+                break;
+            }
+
+            char *now = get_all_content();
+            if (rc < 0 && strcmp(now, before) != 0)
+            {
+                wrong_errors++;
+            }
+            if (rc >= 0 && strcmp(now, after) != 0)
+            {
+                wrong_successes++;
+            }
+            sqlfs_free_string(now);
+        }
+        sqlfs_free_string(before);
+        sqlfs_free_string(after);
+    }
+    teardown();
+    T_ASSERT_INT_EQ(wrong_successes, 0, "success was reported, but data is missing");
+    T_ASSERT_INT_EQ(wrong_errors, 0, "an error was reported, but data has changed");
+    return true;
+}
+
+static bool t_all_or_nothing_with_io_error(void)
+{
+    return check_all_or_nothing(FAIL_STEP, 1, SQLITE_IOERR);
+}
+
+static bool t_all_or_nothing_with_full_disk(void)
+{
+    return check_all_or_nothing(FAIL_STEP, 1, SQLITE_FULL);
+}
+
+static bool t_all_or_nothing_with_busy(void)
+{
+    return check_all_or_nothing(FAIL_STEP, 10, SQLITE_BUSY);
+}
+
+static bool t_all_or_nothing_when_prepare_fails(void)
+{
+    return check_all_or_nothing(FAIL_PREPARE, 1, SQLITE_NOMEM);
+}
+
+/* After an operation no transaction may be open. Else all changes that are
+ * made later are never stored, or they block all other threads. */
+static bool t_no_transaction_is_left_open(void)
+{
+    int left_open = 0;
+
+    setup();
+    for (int i = 0; i < OPERATION_COUNT; i++)
+    {
+        for (int call = 1; call < MAX_CALLS && !controls_transaction(i); call++)
+        {
+            create_test_files();
+            start_faults(FAIL_STEP, call, 10, SQLITE_BUSY);
+            operations[i].function();
+            stop_faults();
+            if (fault_hit_count == 0)
+            {
+                break;
+            }
+            if (fs->transaction_level != 0 || !sqlite3_get_autocommit(fs->db))
+            {
+                left_open++;
+            }
+        }
+    }
+    teardown();
+    T_ASSERT_INT_EQ(left_open, 0, "the transaction is still open");
+    return true;
+}
+
+/* ============================================================
  *  Tests: open and close
  * ============================================================ */
 
@@ -1211,6 +1337,14 @@ int main(void)
     RUN_TEST(t_prepare_fails);
     RUN_TEST(t_bind_fails);
     RUN_TEST(t_all_following_calls_fail);
+    SUITE_END();
+
+    TEST_SUITE("all or nothing");
+    RUN_TEST(t_all_or_nothing_with_io_error);
+    RUN_TEST(t_all_or_nothing_with_full_disk);
+    RUN_TEST(t_all_or_nothing_with_busy);
+    RUN_TEST(t_all_or_nothing_when_prepare_fails);
+    RUN_TEST(t_no_transaction_is_left_open);
     SUITE_END();
 
     TEST_SUITE("open and close");
