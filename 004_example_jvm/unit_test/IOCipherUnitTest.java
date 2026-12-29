@@ -48,6 +48,7 @@ public class IOCipherUnitTest {
         TestReadWriteStreams.run();
         TestRenameAndDelete.run();
         TestListFiles.run();
+        TestListErrors.run();
         TestSpecialCharactersInPaths.run();
         TestLargeFileReadWrite.run();
         TestLargeFileScanner.run();
