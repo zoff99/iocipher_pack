@@ -248,13 +248,22 @@ static void VirtualFileSystem_detachThread(JNIEnv *env, jobject) {
 }
 
 static void VirtualFileSystem_beginTransaction(JNIEnv *env, jobject) {
-    sqlfs_begin_transaction(0);
-    return;
+    int r = sqlfs_begin_transaction(0);
+    if (r != 1)
+    {
+        jniThrowException(env, "java/lang/IllegalStateException",
+                          "can not begin a transaction, the database is busy or broken");
+    }
 }
 
 static void VirtualFileSystem_completeTransaction(JNIEnv *env, jobject) {
-    sqlfs_complete_transaction(0,1);
-    return;
+    // nothing is stored if any write in the transaction has failed
+    int r = sqlfs_complete_transaction(0, 1);
+    if (r != 1)
+    {
+        jniThrowException(env, "java/lang/IllegalStateException",
+                          "transaction failed, nothing was stored");
+    }
 }
 
 static jstring VirtualFileSystem_sqlfsVersion(JNIEnv *env, jobject obj) {

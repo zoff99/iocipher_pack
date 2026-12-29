@@ -372,11 +372,17 @@ public class VirtualFileSystem {
     /**
      * Call this function before performance sensitive write operations to
      * increase performance
+     *
+     * @throws IllegalStateException if the database is busy or broken
      */
     public native void beginTransaction();
 
     /**
-     * Call this function after performance sensitive write operations complete
+     * Call this function after performance sensitive write operations complete.
+     * If any write since {@link #beginTransaction()} has failed, for example
+     * because the disk is full, then nothing of the transaction is stored.
+     *
+     * @throws IllegalStateException if the transaction was not stored
      */
     public native void completeTransaction();
 
