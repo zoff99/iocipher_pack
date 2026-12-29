@@ -3905,7 +3905,12 @@ int sqlfs_close_all(void)
 
 void sqlfs_detach_thread(void)
 {
-    sqlfs_t_finalize(pthread_getspecific(pthread_key));
+    sqlfs_t *sql_fs = (sqlfs_t *) pthread_getspecific(pthread_key);
+
+    /* Forget the instance first. Else this thread would use it again
+     * after it was freed, at the latest when the thread ends. */
+    pthread_setspecific(pthread_key, NULL);
+    sqlfs_t_finalize(sql_fs);
 }
 
 /* "Compact Database" the same way DB Browser for SQLite does it
