@@ -1292,6 +1292,40 @@ static int set_attr(sqlfs_t *sqlfs, const char *key, const key_attr *attr)
 
 
 #undef INDEX
+#define INDEX 35
+
+/* set_attr() always stores the current time, this stores the given time */
+static int key_set_times(sqlfs_t *sqlfs, const char *key, time_t atime, time_t mtime)
+{
+    int r;
+    const char *tail;
+    static const char *cmd = "update meta_data set atime = :atime, mtime = :mtime where key = :key; ";
+    sqlite3_stmt *stmt;
+
+    SQLITE3_PREPARE(get_sqlfs(sqlfs)->db, cmd, -1, &stmt,  &tail);
+    if (r != SQLITE_OK)
+    {
+        show_msg(stderr, "%s\n", sqlite3_errmsg(get_sqlfs(sqlfs)->db));
+        return r;
+    }
+    sqlite3_bind_int64(stmt, 1, atime);
+    sqlite3_bind_int64(stmt, 2, mtime);
+    sqlite3_bind_text(stmt, 3, key, -1, SQLITE_STATIC);
+    r = sql_step(stmt);
+    if (r != SQLITE_DONE)
+    {
+        show_msg(stderr, "%s\n", sqlite3_errmsg(get_sqlfs(sqlfs)->db));
+    }
+    else
+    {
+        r = SQLITE_OK;
+    }
+    sqlite3_reset(stmt);
+    return r;
+}
+
+
+#undef INDEX
 #define INDEX 20
 
 
@@ -2844,6 +2878,10 @@ int sqlfs_proc_utime(sqlfs_t *sqlfs, const char *path, struct utimbuf *buf)
     }
 
     r = set_attr(get_sqlfs(sqlfs), path, &attr);
+    if (r == SQLITE_OK)
+    {
+        r = key_set_times(get_sqlfs(sqlfs), path, attr.atime, attr.mtime);
+    }
     if (r != SQLITE_OK)
     {
         if (r == SQLITE_BUSY)

@@ -460,7 +460,6 @@ static bool t_file_time_after_year_2038(void)
     return true;
 }
 
-/* README.md lists this as a quirk: setLastModified() has no effect */
 static bool t_utime_sets_the_time(void)
 {
     struct utimbuf times = { 1000000000, 1000000000 };
