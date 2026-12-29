@@ -2515,7 +2515,8 @@ int sqlfs_proc_rename(sqlfs_t *sqlfs, const char *from, const char *to)
     }
 
     i = key_exists(get_sqlfs(sqlfs), to, 0);
-    if (i == 1)
+    /* only replace the target if all checks above were ok */
+    if ((result == 0) && (i == 1))
     {
         r = remove_key(get_sqlfs(sqlfs), to);
         if (r != SQLITE_OK)
