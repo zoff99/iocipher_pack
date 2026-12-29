@@ -117,8 +117,14 @@ static jlong File_lastModifiedImpl(JNIEnv* env, jclass cls, jstring javaPath) {
         return JNI_FALSE;
     }
     sqlfs_stat sb;
-    sqlfs_proc_getattr(0, path, &sb);
+    int result = sqlfs_proc_getattr(0, path, &sb);
     (*env)->ReleaseStringUTFChars(env, javaPath, path);
+
+    // the Java API wants 0 if the file does not exist
+    if (result != 0)
+    {
+        return 0;
+    }
 
     /* "long" has only 32 bits on Windows, but jlong always has 64 bits */
     return (jlong)sb.st_mtime * 1000;

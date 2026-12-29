@@ -86,7 +86,11 @@ static jlong File_lastModifiedImpl(JNIEnv* env, jclass, jstring javaPath) {
     }
 
     struct stat sb;
-    sqlfs_proc_getattr(0, path.c_str(), &sb);
+    // the Java API wants 0 if the file does not exist
+    if (sqlfs_proc_getattr(0, path.c_str(), &sb) != 0)
+    {
+        return 0;
+    }
     return static_cast<jlong>(sb.st_mtime) * 1000L;
 }
 
