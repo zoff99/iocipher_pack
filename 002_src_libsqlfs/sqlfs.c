@@ -3272,7 +3272,8 @@ int sqlfs_proc_statfs(sqlfs_t *sqlfs, const char *path, struct statvfs *stbuf)
     if (rc2 == -1) {
         return -errno;
     }
-    sb.f_blocks = st.st_blocks * sb.f_bsize / stbuf->f_frsize;
+    /* size of the database file, rounded up to full blocks */
+    stbuf->f_blocks = (st.st_size + BLOCK_SIZE - 1) / BLOCK_SIZE;
 #endif
     return 0;
 }
