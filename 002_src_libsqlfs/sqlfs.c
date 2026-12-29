@@ -1773,7 +1773,8 @@ static int set_value(sqlfs_t *sqlfs, const char *key, const key_value *value, si
 static int key_shorten_value(sqlfs_t *sqlfs, const char *key, size_t new_length)
 {
     int r;
-    size_t l, i, block_no;
+    int exists;
+    size_t l, block_no;
     char *tmp;
     const char *tail;
     sqlite3_stmt *stmt;
@@ -1781,15 +1782,14 @@ static int key_shorten_value(sqlfs_t *sqlfs, const char *key, size_t new_length)
     static const char *cmd2 = "update meta_data set size = :size where key =  :key  ; ";
 
     begin_transaction(get_sqlfs(sqlfs));
-    i = key_exists(sqlfs, key, &l);
-    if (i == 0)
+    exists = key_exists(sqlfs, key, &l);
+    if (exists == 0)
     {
-        assert(0);
         show_msg(stderr, "Illegal truncateion on non-existence key %s\n", key);
         commit_transaction(get_sqlfs(sqlfs), 1);
         return SQLITE_ERROR;
     }
-    else if (i == 2)
+    else if (exists == 2)
     {
         commit_transaction(get_sqlfs(sqlfs), 1);
         return SQLITE_BUSY;
@@ -1800,9 +1800,13 @@ static int key_shorten_value(sqlfs_t *sqlfs, const char *key, size_t new_length)
 
     tmp = calloc(BLOCK_SIZE, sizeof(char));
     assert(tmp);
-    r = get_value_block(sqlfs, key, tmp, block_no, &i);
-    assert(new_length % BLOCK_SIZE <= (unsigned int) i);
-    r = set_value_block(sqlfs, key, tmp, block_no, new_length % BLOCK_SIZE);
+    /* tmp is filled with 0, so data that is missing is read as 0.
+     * SQLITE_DONE means that the whole block is missing. */
+    r = get_value_block(sqlfs, key, tmp, block_no, NULL);
+    if (r == SQLITE_OK || r == SQLITE_DONE)
+    {
+        r = set_value_block(sqlfs, key, tmp, block_no, new_length % BLOCK_SIZE);
+    }
     if (r != SQLITE_OK)
         show_msg(stderr, "%s\n", sqlite3_errmsg(get_sqlfs(sqlfs)->db));
 
