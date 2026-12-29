@@ -180,15 +180,16 @@ static bool t_failed_rename_file_keeps_target_dir(void)
     return true;
 }
 
-/* the comment in sqlfs_proc_rename() says that this is allowed */
-static bool t_rename_dir_to_empty_dir(void)
+/* man 2 rename allows this, but IOCipher never replaces a directory */
+static bool t_rename_dir_to_empty_dir_is_refused(void)
 {
     setup();
     sqlfs_proc_mkdir(fs, "/from", 0755);
     sqlfs_proc_mkdir(fs, "/to", 0755);
     write_text("/from/file.txt", "hello");
-    T_ASSERT_INT_EQ(sqlfs_proc_rename(fs, "/from", "/to"), 0, "rename");
-    T_ASSERT_TRUE(file_has_text("/to/file.txt", "hello"), "file was moved");
+    T_ASSERT_INT_EQ(sqlfs_proc_rename(fs, "/from", "/to"), -ENOTEMPTY, "rename");
+    T_ASSERT_TRUE(file_has_text("/from/file.txt", "hello"), "file is unchanged");
+    T_ASSERT_INT_EQ(sqlfs_is_dir(fs, "/to"), 1, "target must still exist");
     teardown();
     return true;
 }
@@ -729,7 +730,7 @@ int main(void)
     RUN_ISOLATED(t_failed_rename_dir_keeps_target_dir);
     RUN_ISOLATED(t_failed_rename_dir_keeps_target_file);
     RUN_ISOLATED(t_failed_rename_file_keeps_target_dir);
-    RUN_ISOLATED(t_rename_dir_to_empty_dir);
+    RUN_ISOLATED(t_rename_dir_to_empty_dir_is_refused);
     RUN_ISOLATED(t_rename_dir_into_itself_is_refused);
     SUITE_END();
 

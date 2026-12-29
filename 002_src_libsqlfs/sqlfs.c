@@ -2669,11 +2669,11 @@ int sqlfs_proc_rename(sqlfs_t *sqlfs, const char *from, const char *to)
                 result = -ENOTDIR;
             else
             {
+                /* Different from man 2 rename: an existing directory is
+                 * never replaced, also if it is empty. Apps and the test
+                 * testRenameToExisting() expect this. */
                 int children = get_dir_children_num(get_sqlfs(sqlfs), to);
-                if (children > 0)
-                    result = -ENOTEMPTY;
-                else if (children < 0)
-                    result = -EBUSY;
+                result = (children < 0) ? -EBUSY : -ENOTEMPTY;
             }
         }
         if (result == 0)
