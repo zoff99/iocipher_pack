@@ -3214,6 +3214,10 @@ int sqlfs_proc_write(sqlfs_t *sqlfs, const char *path, const char *buf, size_t s
         r = set_value(get_sqlfs(sqlfs), path, &value, write_begin, write_end);
         if (r != SQLITE_OK)
         {
+            if (value_is_allocated)
+            {
+                clean_value(&value);
+            }
             result = -EIO;
         }
         else if (value_is_allocated)
