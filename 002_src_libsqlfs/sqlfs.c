@@ -3670,13 +3670,13 @@ static void * sqlfs_t_init(const char *db_file, const char *password)
     }
     // printf("pthread_setspecific:*****==> SET\n");
     pthread_setspecific(pthread_key, sql_fs);
-    instance_count++;
 
     /* remember this instance so that unmount can close it later,
      * even when it belongs to another thread */
     pthread_mutex_lock(&instance_list_mutex);
     sql_fs->next_instance = instance_list;
     instance_list = sql_fs;
+    instance_count++;
     pthread_mutex_unlock(&instance_list_mutex);
     // printf("uuuuuuu:005\n");
     return (void *) sql_fs;
