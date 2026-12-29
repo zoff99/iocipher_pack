@@ -2339,7 +2339,13 @@ int sqlfs_proc_rmdir(sqlfs_t *sqlfs, const char *path)
     begin_transaction(get_sqlfs(sqlfs));
     CHECK_PARENT_WRITE(path);
 
-    if (get_dir_children_num(get_sqlfs(sqlfs), path) > 0)
+    if ((key_exists(get_sqlfs(sqlfs), path, 0) == 1) &&
+            (key_is_dir(get_sqlfs(sqlfs), path) == 0))
+    {
+        /* this is a file, it must be deleted with unlink */
+        result = -ENOTDIR;
+    }
+    else if (get_dir_children_num(get_sqlfs(sqlfs), path) > 0)
     {
         result = -ENOTEMPTY;
     }
