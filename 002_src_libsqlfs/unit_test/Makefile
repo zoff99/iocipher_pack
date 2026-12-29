@@ -32,6 +32,7 @@
 #   make test_special_ops      - rarely used and refused operations tests
 #   make test_errors           - broken database and SQL error tests
 #   make test_instances        - per thread instance and close_all tests
+#   make test_crash_recovery   - kill the process and check the database
 #   make asan_all              - all tests with AddressSanitizer
 #   make tsan_all              - all tests with ThreadSanitizer
 #   make ubsan_all             - all tests with UBSanitizer
@@ -93,7 +94,8 @@ ALL_BINS := $(BIN_DIR)/test_open_close \
             $(BIN_DIR)/test_key_value \
             $(BIN_DIR)/test_special_ops \
             $(BIN_DIR)/test_errors \
-            $(BIN_DIR)/test_instances
+            $(BIN_DIR)/test_instances \
+            $(BIN_DIR)/test_crash_recovery
 
 .PHONY: all test_all test_open_close test_directory test_file_io \
         test_transaction test_attributes test_rename test_readdir \
@@ -105,6 +107,7 @@ ALL_BINS := $(BIN_DIR)/test_open_close \
         test_special_ops \
         test_errors \
         test_instances \
+        test_crash_recovery \
         asan_all tsan_all ubsan_all clean build_all objs
 
 all: test_all
@@ -250,6 +253,11 @@ $(BIN_DIR)/test_instances: test_instances.c objs | $(BIN_DIR)
 	$(CC) $(CFLAGS) $(CFLAGS_EXTRA) $< $(BUILD_DIR)/sqlfs.o $(BUILD_DIR)/sqlite3.o -o $@ $(LDLIBS)
 	@echo "  -> $@"
 
+$(BIN_DIR)/test_crash_recovery: test_crash_recovery.c objs | $(BIN_DIR)
+	@echo "=== Building test_crash_recovery ==="
+	$(CC) $(CFLAGS) $(CFLAGS_EXTRA) $< $(BUILD_DIR)/sqlfs.o $(BUILD_DIR)/sqlite3.o -o $@ $(LDLIBS)
+	@echo "  -> $@"
+
 # ============================================================
 #  Build ALL binaries (fails fast on compile errors)
 # ============================================================
@@ -391,6 +399,12 @@ test_instances: $(BIN_DIR)/test_instances
 	@echo "  Running: Instance Tests"
 	@echo "============================================================"
 	./$(BIN_DIR)/test_instances
+
+test_crash_recovery: $(BIN_DIR)/test_crash_recovery
+	@echo ""; echo "============================================================"
+	@echo "  Running: Crash Recovery Tests"
+	@echo "============================================================"
+	./$(BIN_DIR)/test_crash_recovery
 
 # ============================================================
 #  Run ALL tests
