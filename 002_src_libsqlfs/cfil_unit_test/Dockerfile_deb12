@@ -1,0 +1,40 @@
+# syntax=docker/dockerfile:1
+
+# Debian 12 with make, perl, wget and the kernel headers already installed
+FROM buildpack-deps:bookworm
+
+# To update Fil-C: change the version and the checksum of the new file.
+ARG FILC_VERSION=0.687
+ARG FILC_SHA256=aab538401f78a47ab261ee79afed8c6b99e1d4848e263ae159a75b03c1288da1
+ARG PATCHELF_VERSION=0.18.0
+ARG PATCHELF_SHA256=ce84f2447fb7a8679e58bc54a20dc2b01b37b5802e12c57eece772a6f14bf3f0
+
+# patchelf is needed by the setup.sh of Fil-C
+RUN wget -nv -O /tmp/patchelf.tar.gz \
+        "https://github.com/NixOS/patchelf/releases/download/${PATCHELF_VERSION}/patchelf-${PATCHELF_VERSION}-x86_64.tar.gz" && \
+    echo "${PATCHELF_SHA256}  /tmp/patchelf.tar.gz" | sha256sum -c - && \
+    tar -xf /tmp/patchelf.tar.gz -C /usr/local ./bin/patchelf && \
+    rm -f /tmp/patchelf.tar.gz
+
+# the Fil-C compiler, installed as /opt/filc
+RUN wget -nv -O /tmp/filc.tar.xz \
+        "https://github.com/pizlonator/fil-c/releases/download/v${FILC_VERSION}/filc-${FILC_VERSION}-linux-x86_64.tar.xz" && \
+    echo "${FILC_SHA256}  /tmp/filc.tar.xz" | sha256sum -c - && \
+    tar -xf /tmp/filc.tar.xz -C /opt && \
+    mv "/opt/filc-${FILC_VERSION}-linux-x86_64" /opt/filc && \
+    cd /opt/filc && ./setup.sh && \
+    rm -f /tmp/filc.tar.xz
+
+# OpenSSL must be compiled with Fil-C too, because Fil-C code can not be
+# linked with normal libraries. "no-asm" is needed: Fil-C can not check
+# hand written assembler code.
+COPY openssl.tar.gz /openssl.tar.gz
+RUN mkdir -p /tmp/openssl && \
+    tar -xf /openssl.tar.gz -C /tmp/openssl --strip-components=1 && \
+    cd /tmp/openssl && \
+    CC=/opt/filc/build/bin/clang ./Configure linux-x86_64 \
+        no-asm no-shared no-module no-tests no-apps no-docs no-dso no-dgram \
+        --prefix=/opt/openssl --libdir=lib && \
+    make -j"$(nproc)" && \
+    make install_dev && \
+    rm -Rf /tmp/openssl /openssl.tar.gz
