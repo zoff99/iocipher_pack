@@ -117,6 +117,10 @@ static const size_t BLOCK_SIZE = 8192;
 static const int VACUUM_FREE_PAGES_THRESHOLD = 25600; // HINT: (100*1024*1024)/4096 equals ~100MByte at 4k page size
 
 static pthread_key_t pthread_key;
+/* 1 if pthread_key exists. There must never be more than one key: a
+ * forgotten old key would close an instance again when the thread ends. */
+static int pthread_key_exists = 0;
+static pthread_mutex_t pthread_key_mutex = PTHREAD_MUTEX_INITIALIZER;
 
 static int instance_count = 0;
 
@@ -4383,13 +4387,31 @@ int sqlfs_init(const char *db_file_name)
        strncpy(default_db_file, db_file_name, (sizeof(default_db_file) - 1));
        default_db_file[sizeof(default_db_file) - 1] = '\0';
     }
-    pthread_key_create(&pthread_key, sqlfs_t_finalize);
+
+    pthread_mutex_lock(&pthread_key_mutex);
+    if (!pthread_key_exists)
+    {
+        if (pthread_key_create(&pthread_key, sqlfs_t_finalize) == 0)
+        {
+            pthread_key_exists = 1;
+        }
+    }
+    pthread_mutex_unlock(&pthread_key_mutex);
     return 0;
 }
 
 int sqlfs_destroy()
 {
-    int err = pthread_key_delete(pthread_key);
+    int err = EINVAL;
+
+    pthread_mutex_lock(&pthread_key_mutex);
+    if (pthread_key_exists)
+    {
+        err = pthread_key_delete(pthread_key);
+        pthread_key_exists = 0;
+    }
+    pthread_mutex_unlock(&pthread_key_mutex);
+
     if (err == EINVAL)
     {
         show_msg(stderr, "Invalid pthread key in sqlfs_destroy()!\n");

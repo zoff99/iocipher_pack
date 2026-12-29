@@ -558,6 +558,22 @@ static bool t_use_database_after_detach_thread(void)
     return true;
 }
 
+/* The number of thread keys is limited, on Android to about 128. An app
+ * calls this for every open, also when the password was wrong. */
+static bool t_init_does_not_leak_thread_keys(void)
+{
+    pthread_key_t key;
+
+    for (int i = 0; i < 2000; i++)
+    {
+        sqlfs_init(DB);
+    }
+    T_ASSERT_INT_EQ(pthread_key_create(&key, NULL), 0, "a key is still free");
+    pthread_key_delete(key);
+    sqlfs_destroy();
+    return true;
+}
+
 /* the inode numbers of one database must not depend on another database */
 static bool t_inode_is_unique_in_second_database(void)
 {
@@ -689,6 +705,7 @@ int main(void)
 
     TEST_SUITE("threads and instances");
     RUN_ISOLATED(t_use_database_after_detach_thread);
+    RUN_ISOLATED(t_init_does_not_leak_thread_keys);
     RUN_ISOLATED(t_inode_is_unique_in_second_database);
     SUITE_END();
 
