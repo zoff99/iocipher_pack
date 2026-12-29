@@ -3068,6 +3068,8 @@ int sqlfs_proc_write(sqlfs_t *sqlfs, const char *path, const char *buf, size_t s
     if (result == 0)
     {
         size_t write_begin, write_end;
+        /* true if value.data was allocated here and is not 'buf' */
+        int value_is_allocated = 0;
         if (mode_flags & O_APPEND)
         {/* handle O_APPEND'ing to an existing file. When O_APPEND is set,
             ignore offset, since that's what POSIX does in a similar situation.
@@ -3086,6 +3088,7 @@ int sqlfs_proc_write(sqlfs_t *sqlfs, const char *path, const char *buf, size_t s
              of bytes written, which would also include that empty space. */
             value.size = offset - existing_size + size;
             value.data = calloc(value.size, sizeof(char));
+            value_is_allocated = 1;
             memset(value.data, 0, offset - existing_size);
             memcpy(value.data + (offset - existing_size), buf, size);
             write_begin = existing_size;
@@ -3103,7 +3106,7 @@ int sqlfs_proc_write(sqlfs_t *sqlfs, const char *path, const char *buf, size_t s
         {
             result = -EIO;
         }
-        else if ((size_t) offset > existing_size)
+        else if (value_is_allocated)
         {
           /* this is the only case that uses calloc(), so
              clean_value() should only be run here, otherwise it will
