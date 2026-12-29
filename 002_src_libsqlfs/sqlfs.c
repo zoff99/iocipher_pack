@@ -2493,6 +2493,14 @@ int sqlfs_proc_rename(sqlfs_t *sqlfs, const char *from, const char *to)
         return -EBUSY;
     }
 
+    /* both names are the same: nothing to do, and the target must not be
+     * removed, because it is the file itself (see man 2 rename) */
+    if (strcmp(from, to) == 0)
+    {
+        commit_transaction(get_sqlfs(sqlfs), 1);
+        return 0;
+    }
+
     if (key_is_dir(get_sqlfs(sqlfs), to) == 1)
     {
         if (!key_is_dir(get_sqlfs(sqlfs), from))
