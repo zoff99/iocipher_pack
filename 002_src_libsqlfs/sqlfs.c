@@ -2275,7 +2275,11 @@ int sqlfs_proc_readdir(sqlfs_t *sqlfs, const char *path, void *buf, fuse_fill_di
                 break;
             }
             else if (r == SQLITE_BUSY)
+            {
+                /* do not try again here, this could go on forever */
                 result = -EBUSY;
+                break;
+            }
             else
             {
                 show_msg(stderr, "%s\n", sqlite3_errmsg(get_sqlfs(sqlfs)->db));
@@ -2596,7 +2600,11 @@ static int rename_dir_children(sqlfs_t *sqlfs, const char *old, const char *new)
             else if (r == SQLITE_DONE)
                 break;
             else if (r == SQLITE_BUSY)
+            {
+                /* do not try again here, this could go on forever */
                 result = -EBUSY;
+                break;
+            }
             else
             {
                 show_msg(stderr, "%s\n", sqlite3_errmsg(get_sqlfs(sqlfs)->db));
