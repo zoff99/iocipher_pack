@@ -136,28 +136,29 @@ static jboolean File_setLastModifiedImpl(JNIEnv* env, jclass cls, jstring javaPa
         return JNI_FALSE;
     }
 
-    // We want to preserve the access time.
+    jboolean result = JNI_FALSE;
     sqlfs_stat sb;
-    sqlfs_proc_getattr(0, path, &sb);
-    key_attr atime;
-    atime.atime = (long)sb.st_atime;
+    if (sqlfs_proc_getattr(0, path, &sb) == 0)
+    {
+        // We want to preserve the access time.
+        struct utimbuf times;
+        times.actime = sb.st_atime;
+        times.modtime = (time_t)(ms / 1000);
 
-    // TODO: we could get microsecond resolution with utimes(3), "legacy" though it is.
-    key_attr mtime;
-    mtime.mtime = (time_t)(ms / 1000);
-
-    // TODO: this is not correct. fix me!!
-    int result = JNI_FALSE;
-    /*
-    int result = sqlfs_set_attr(0, "mtime", &mtime);
-    if (result) {
-        result = sqlfs_set_attr(0, "atime", &atime);
+        // On 32 bit Android time_t can not store times after the year 2038.
+        // Then return false, and do not store a wrong time.
+        if ((jlong)times.modtime == ms / 1000)
+        {
+            if (sqlfs_proc_utime(0, path, &times) == 0)
+            {
+                result = JNI_TRUE;
+            }
+        }
     }
-    */
 
     (*env)->ReleaseStringUTFChars(env, javaPath, path);
 
-    return result ? JNI_TRUE : JNI_FALSE;
+    return result;
 }
 
 typedef struct {
