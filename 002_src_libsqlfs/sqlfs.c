@@ -130,7 +130,8 @@ static char default_db_file[PATH_MAX] = { 0 };
 /* the key needs to be kept around here for the thread handling, each
  * thread will open a connection to the database on the fly, so each
  * thread needs the key */
-static char cached_password[MAX_PASSWORD_LENGTH] = { 0 };
+/* one byte more, so that there is always a 0 byte at the end */
+static char cached_password[MAX_PASSWORD_LENGTH + 1] = { 0 };
 
 static int max_inode = 0;
 
