@@ -83,6 +83,9 @@ struct sqlfs_t
      * instance_list_mutex). Guarantees exactly-once finalization:
      * the pthread destructor and sqlfs_close_all() race safely. */
     int finalized;
+    /* set to 1 when this instance was added to instance_count. An instance
+     * that failed to open was never counted. */
+    int is_counted;
 };
 
 
@@ -3677,6 +3680,7 @@ static void * sqlfs_t_init(const char *db_file, const char *password)
     sql_fs->next_instance = instance_list;
     instance_list = sql_fs;
     instance_count++;
+    sql_fs->is_counted = 1;
     pthread_mutex_unlock(&instance_list_mutex);
     // printf("uuuuuuu:005\n");
     return (void *) sql_fs;
@@ -3766,11 +3770,11 @@ static void sqlfs_t_finalize_locked(sqlfs_t *sql_fs)
         printf("sqlfs_t_finalize:sqlite3_close PROBLEM (but the database will still be ok)\n");
     }
 
-    free(sql_fs);
-    if (instance_count > 0)
+    if (sql_fs->is_counted)
     {
         instance_count--;
     }
+    free(sql_fs);
 }
 
 /* pthread destructor / manual close of ONE thread's instance.
