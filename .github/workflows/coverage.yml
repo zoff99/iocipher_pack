@@ -1,0 +1,68 @@
+name: coverage
+on:
+  push:
+    paths-ignore:
+     - 'README.md'
+  pull_request:
+    paths-ignore:
+     - 'README.md'
+  workflow_dispatch:
+    inputs:
+      version:
+        description: dummy
+        default: dummy
+
+jobs:
+  coverage_screenshot:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: install deps
+        run: |
+          sudo apt-get update && \
+          sudo DEBIAN_FRONTEND=noninteractive \
+          apt-get install -y --no-install-recommends \
+          gcovr \
+          fonts-freefont-otf \
+          ghostscript \
+          imagemagick
+
+      # pipefail: if a test fails, stop here and do not make an image
+      - name: run unit tests with coverage
+        run: |
+          set -o pipefail
+          cd 002_src_libsqlfs/unit_test/
+          ./run_coverage.sh 2>&1 | tee coverage.log
+
+      # "sed" shows only the end of the output, starting with the headline
+      - name: make image of console output
+        run: |
+          cd 002_src_libsqlfs/unit_test/
+          sed -n '/^Coverage of sqlfs.c/,$p' coverage.log | fold -w 110 > out.txt
+          echo "" >> out.txt
+          git rev-parse --short HEAD >> out.txt
+          echo "" >> out.txt
+          date '+%Y-%m-%d %H:%M:%S %Z' >> out.txt
+          echo "" >> out.txt
+          cat out.txt | convert -trim -border 20 -bordercolor black +repage -background black -fill '#00cc00' -font FreeMono -pointsize 14 -page 1100x1000 TEXT:- ../../coverage_c_screen.png
+
+      - name: show image file name
+        run: |
+          ls -rattl
+
+      - name: Upload to nightly release
+        uses: ncipollo/release-action@v1
+        if: github.ref == 'refs/heads/master'
+        with:
+          allowUpdates: true
+          tag: nightly
+          omitBodyDuringUpdate: true
+          omitNameDuringUpdate: true
+          prerelease: true
+          replacesArtifacts: true
+          token: ${{ secrets.GITHUB_TOKEN }}
+          artifacts: "coverage_c_screen.png"
