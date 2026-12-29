@@ -223,9 +223,21 @@ static jobjectArray File_listImpl(JNIEnv* env, jclass cls, jstring javaPath) {
         return NULL;
     }
 
-    sqlfs_proc_readdir(0, path, (void *)&entries, (fuse_fill_dir_t)fill_dir, 0, NULL);
+    int error = sqlfs_proc_readdir(0, path, (void *)&entries, (fuse_fill_dir_t)fill_dir, 0, NULL);
 
     (*env)->ReleaseStringUTFChars(env, javaPath, path);
+
+    if (error != 0)
+    {
+        // The list may be incomplete, so do not return it.
+        // The Java API wants null if a directory can not be listed.
+        for (int i = 0; i < entries.count; i++)
+        {
+            free(entries.entries[i]);
+        }
+        free(entries.entries);
+        return NULL;
+    }
 
     // filter "." and ".." from list of entries
     // Translate the intermediate form into a Java String[].

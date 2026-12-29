@@ -705,7 +705,7 @@ public class File extends java.io.File {
     /**
      * Returns an array of strings with the file names in the directory
      * represented by this file. The result is {@code null} if this file is not
-     * a directory.
+     * a directory, or if the database can not be read.
      * <p>
      * The entries {@code .} and {@code ..} representing the current and parent
      * directory are not returned as part of the list.

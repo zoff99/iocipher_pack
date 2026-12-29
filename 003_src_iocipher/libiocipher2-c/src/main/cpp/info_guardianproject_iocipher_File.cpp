@@ -151,7 +151,14 @@ static jobjectArray File_listImpl(JNIEnv* env, jclass, jstring javaPath) {
     ScopedUtfChars path(env, javaPath);
     DirEntries entries;
     // using FUSE readdir in old getdir() style which gives us the whole thing at once
-    sqlfs_proc_readdir(0, path.c_str(), (void *)&entries, (fuse_fill_dir_t)fill_dir, 0, NULL);
+    int error = sqlfs_proc_readdir(0, path.c_str(), (void *)&entries, (fuse_fill_dir_t)fill_dir, 0, NULL);
+    if (error != 0)
+    {
+        // The list may be incomplete, so do not return it.
+        // The Java API wants null if a directory can not be listed.
+        return NULL;
+    }
+
     // filter "." and ".." from list of entries
     // Translate the intermediate form into a Java String[].
     entries.erase(std::remove(entries.begin(), entries.end(), std::string(".")), entries.end());
