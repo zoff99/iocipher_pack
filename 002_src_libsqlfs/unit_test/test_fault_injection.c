@@ -427,7 +427,7 @@ static int do_rename_file(void)
 
 static int do_rename_dir(void)
 {
-    return sqlfs_proc_rename(fs, "/dir", "/empty");
+    return sqlfs_proc_rename(fs, "/dir", "/new");
 }
 
 /* There are entries below "/new", but "/new" itself does not exist. This can
