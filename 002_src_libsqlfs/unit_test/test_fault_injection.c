@@ -832,6 +832,35 @@ static bool t_no_transaction_is_left_open(void)
     return true;
 }
 
+/* After some errors SQLite ends the transaction on its own. The changes
+ * that follow must not be stored without the changes before the error. */
+static bool t_transaction_was_ended_by_sqlite(void)
+{
+    setup();
+    create_test_files();
+    char *before = get_all_content();
+
+    /* the next change notices it */
+    T_ASSERT_INT_EQ(sqlfs_begin_transaction(fs), 1, "begin");
+    T_ASSERT_INT_EQ(sqlfs_proc_unlink(fs, "/file2"), 0, "first change");
+    sqlite3_exec(fs->db, "ROLLBACK", NULL, NULL, NULL);
+    T_ASSERT_INT_EQ(sqlfs_proc_mkdir(fs, "/new", 0755), -EIO, "second change");
+    T_ASSERT_INT_EQ(sqlfs_complete_transaction(fs, 1), 0, "complete");
+
+    /* there is no other change, then complete notices it */
+    T_ASSERT_INT_EQ(sqlfs_begin_transaction(fs), 1, "begin");
+    T_ASSERT_INT_EQ(sqlfs_proc_unlink(fs, "/file2"), 0, "only change");
+    sqlite3_exec(fs->db, "ROLLBACK", NULL, NULL, NULL);
+    T_ASSERT_INT_EQ(sqlfs_complete_transaction(fs, 1), 0, "complete");
+
+    char *after = get_all_content();
+    T_ASSERT_STR_EQ(after, before, "nothing was stored");
+    sqlfs_free_string(before);
+    sqlfs_free_string(after);
+    teardown();
+    return true;
+}
+
 /* ============================================================
  *  Tests: open and close
  * ============================================================ */
@@ -897,6 +926,36 @@ static bool t_no_instance_for_this_thread(void)
     T_ASSERT_INT_EQ(exec_rc, SQLITE_ERROR, "exec_sql");
     T_ASSERT_INT_EQ(compact_rc, SQLITE_ERROR, "compact");
     T_ASSERT_PTR_NULL(json, "query_json");
+    return true;
+}
+
+/* A new thread has to open the database first. If this fails, then all
+ * operations must return an error. */
+static bool t_operations_when_database_can_not_be_opened(void)
+{
+    int successes = 0;
+
+    stop_faults();
+    delete_db();
+    sqlfs_init(DB);
+    fs = NULL;   /* now every operation has to open the database */
+    for (int i = 0; i < OPERATION_COUNT; i++)
+    {
+        if (controls_transaction(i) || operations[i].function == do_access_as_user)
+        {
+            continue;   /* these need an open database */
+        }
+        start_faults(FAIL_STEP | FAIL_PREPARE, 1, 1000000, SQLITE_IOERR);
+        if (operations[i].function() >= 0)
+        {
+            successes++;
+        }
+        stop_faults();
+    }
+    sqlfs_destroy();
+    delete_db();
+    T_ASSERT_INT_EQ(successes, 0, "all operations return an error");
+    T_ASSERT_INT_EQ(sqlfs_instance_count(), 0, "nothing is open");
     return true;
 }
 
@@ -1348,12 +1407,14 @@ int main(void)
     RUN_TEST(t_all_or_nothing_with_busy);
     RUN_TEST(t_all_or_nothing_when_prepare_fails);
     RUN_TEST(t_no_transaction_is_left_open);
+    RUN_TEST(t_transaction_was_ended_by_sqlite);
     SUITE_END();
 
     TEST_SUITE("open and close");
     RUN_TEST(t_open_fails);
     RUN_TEST(t_open_without_file_name);
     RUN_TEST(t_no_instance_for_this_thread);
+    RUN_TEST(t_operations_when_database_can_not_be_opened);
     RUN_TEST(t_close_is_busy);
     RUN_TEST(t_finalize_twice_is_safe);
     SUITE_END();
