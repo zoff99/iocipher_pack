@@ -3704,7 +3704,7 @@ static void * sqlfs_t_init(const char *db_file, const char *password)
     // TODO: find a better place to put this --------------
 
     /* nothing is open, so this can be another database than the last time */
-    if (instance_count == 0)
+    if (sqlfs_instance_count() == 0)
     {
         max_inode = 0;
     }
@@ -3922,10 +3922,10 @@ int sqlfs_rekey(const char *db_file_name, const uint8_t *old_key, size_t old_key
     char oldbuf[MAX_PASSWORD_LENGTH];
     char newbuf[MAX_PASSWORD_LENGTH];
 
-    if (instance_count > 0)
+    if (sqlfs_instance_count() > 0)
     {
         show_msg(stderr, "ERROR: Cannot rekey on open sqlfs! (%i open)\n",
-                 instance_count);
+                 sqlfs_instance_count());
         return 0;
     }
 
@@ -3960,10 +3960,10 @@ int sqlfs_change_password(const char *db_file_name, const char *old_password, co
     int r;
     sqlfs_t *sqlfs;
 
-    if (instance_count > 0)
+    if (sqlfs_instance_count() > 0)
     {
         show_msg(stderr, "ERROR: Cannot change password on open sqlfs! (%i open)\n",
-                 instance_count);
+                 sqlfs_instance_count());
         return 0;
     }
 
@@ -4000,7 +4000,7 @@ int sqlfs_close(sqlfs_t *sqlfs)
 {
     sqlfs_destroy();
     sqlfs_t_finalize(sqlfs);
-    return !instance_count; // its an error if still instances left
+    return !sqlfs_instance_count(); // its an error if still instances left
 }
 
 /* Close the database connections of ALL threads, not only one instance.
@@ -4037,7 +4037,7 @@ int sqlfs_close_all(void)
     /* delete the pthread key and zero the cached password, exactly like
      * sqlfs_close() does for a single instance */
     sqlfs_destroy();
-    return !instance_count; // its an error if still instances left
+    return !sqlfs_instance_count(); // its an error if still instances left
 }
 
 void sqlfs_detach_thread(void)
@@ -4452,7 +4452,12 @@ int sqlfs_init_password(const char *db_file, const char *password)
 
 int sqlfs_instance_count()
 {
-    return instance_count;
+    int count;
+
+    pthread_mutex_lock(&instance_list_mutex);
+    count = instance_count;
+    pthread_mutex_unlock(&instance_list_mutex);
+    return count;
 }
 
 #ifdef HAVE_LIBFUSE
