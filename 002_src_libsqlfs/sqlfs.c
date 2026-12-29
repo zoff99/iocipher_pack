@@ -2429,6 +2429,7 @@ static int rename_dir_children(sqlfs_t *sqlfs, const char *old, const char *new)
     const char *tail;
     const char *child_path, *child_filename;
     static const char *cmd = "select key, mode from meta_data where key glob :pattern; ";
+    static const char *cmd_longest = "select max(length(cast(key as blob))) from meta_data where key glob :pattern; ";
     char *pattern;
     char *lpath, *rpath;
     sqlite3_stmt *stmt;
@@ -2453,6 +2454,34 @@ static int rename_dir_children(sqlfs_t *sqlfs, const char *old, const char *new)
     rpath = strdup(new);
     remove_tail_slash(rpath);
     pattern = make_glob_pattern(old, "*");
+
+#undef INDEX
+#define INDEX 34
+
+    /* Find the longest path in the directory. If its new path would be
+     * too long, then stop here, before anything is renamed. */
+    SQLITE3_PREPARE(get_sqlfs(sqlfs)->db, cmd_longest, -1, &stmt,  &tail);
+    if (r != SQLITE_OK)
+    {
+        show_msg(stderr, "%s\n", sqlite3_errmsg(get_sqlfs(sqlfs)->db));
+        result = -EACCES;
+    }
+    else
+    {
+        sqlite3_bind_text(stmt, 1, pattern, -1, SQLITE_STATIC);
+        r = sql_step(stmt);
+        if (r != SQLITE_ROW)
+        {
+            result = (r == SQLITE_BUSY) ? -EBUSY : -EIO;
+        }
+        /* is 0 if the directory is empty */
+        else if ((size_t) sqlite3_column_int64(stmt, 0) + strlen(rpath)
+                 >= PATH_MAX + strlen(lpath))
+        {
+            result = -ENAMETOOLONG;
+        }
+        sqlite3_reset(stmt);
+    }
 
 #undef INDEX
 #define INDEX 33
@@ -2482,11 +2511,11 @@ static int rename_dir_children(sqlfs_t *sqlfs, const char *old, const char *new)
                 char new_path[PATH_MAX];
                 memset(new_path, 0, PATH_MAX);
 
-                // TODO: need to check that this does not overlow and create some random path string ---------------
+                // HINT: it was checked above that the new path fits into new_path
                 strncpy(new_path, rpath, PATH_MAX - 2);
                 strcat(new_path, "/");
                 strncat(new_path, child_filename, PATH_MAX - strlen(new_path) - 1);
-                // TODO: need to check that this does not overlow and create some random path string ---------------
+                // HINT: it was checked above that the new path fits into new_path
 
                 i = key_exists(get_sqlfs(sqlfs), new_path, 0);
                 if (i == 1)

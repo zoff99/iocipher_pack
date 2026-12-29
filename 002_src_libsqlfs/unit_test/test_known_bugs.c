@@ -336,6 +336,31 @@ static bool t_path_longer_than_path_max(void)
     return true;
 }
 
+/* the new path of the file would be too long, nothing may be renamed */
+static bool t_rename_dir_to_too_long_path(void)
+{
+    char path[PATH_MAX];
+    char new_dir[202];
+
+    setup();
+    /* "/d/aaa..." is as long as it can be */
+    memset(path, 'a', sizeof(path));
+    memcpy(path, "/d/", 3);
+    path[PATH_MAX - 1] = '\0';
+    memset(new_dir, 'b', sizeof(new_dir));
+    new_dir[0] = '/';
+    new_dir[201] = '\0';
+
+    sqlfs_proc_mkdir(fs, "/d", 0755);
+    write_text(path, "hello");
+    T_ASSERT_TRUE(file_has_text(path, "hello"), "file was created");
+    T_ASSERT_INT_EQ(sqlfs_proc_rename(fs, "/d", new_dir), -ENAMETOOLONG,
+                    "rename must fail");
+    T_ASSERT_TRUE(file_has_text(path, "hello"), "file must still exist");
+    teardown();
+    return true;
+}
+
 static bool t_truncate_to_negative_size(void)
 {
     setup();
@@ -634,6 +659,7 @@ int main(void)
     RUN_ISOLATED(t_read_zero_bytes_from_large_file);
     RUN_ISOLATED(t_readlink_with_zero_size);
     RUN_ISOLATED(t_path_longer_than_path_max);
+    RUN_ISOLATED(t_rename_dir_to_too_long_path);
     RUN_ISOLATED(t_truncate_to_negative_size);
     RUN_ISOLATED(t_set_value_gap_is_zero);
     SUITE_END();
