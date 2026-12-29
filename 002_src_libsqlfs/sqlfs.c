@@ -1203,9 +1203,9 @@ static int get_attr(sqlfs_t *sqlfs, const char *key, key_attr *attr)
         attr->mode = (sqlite3_column_int(stmt, 2));
         attr->uid = (sqlite3_column_int(stmt, 3));
         attr->gid = (sqlite3_column_int(stmt, 4));
-        attr->atime = (sqlite3_column_int(stmt, 5));
-        attr->mtime = (sqlite3_column_int(stmt, 6));
-        attr->ctime = (sqlite3_column_int(stmt, 7));
+        attr->atime = (sqlite3_column_int64(stmt, 5));
+        attr->mtime = (sqlite3_column_int64(stmt, 6));
+        attr->ctime = (sqlite3_column_int64(stmt, 7));
         attr->size = (sqlite3_column_int64(stmt, 8));
         attr->inode = (sqlite3_column_int(stmt, 9));
         r = SQLITE_OK;
@@ -1265,9 +1265,9 @@ static int set_attr(sqlfs_t *sqlfs, const char *key, const key_attr *attr)
     sqlite3_bind_int(stmt, 2, mode);
     sqlite3_bind_int(stmt, 3, attr->uid);
     sqlite3_bind_int(stmt, 4, attr->gid);
-    sqlite3_bind_int(stmt, 5, attr->atime);
-    sqlite3_bind_int(stmt, 6, attr->mtime);
-    sqlite3_bind_int(stmt, 7, attr->ctime);
+    sqlite3_bind_int64(stmt, 5, attr->atime);
+    sqlite3_bind_int64(stmt, 6, attr->mtime);
+    sqlite3_bind_int64(stmt, 7, attr->ctime);
     sqlite3_bind_int64(stmt, 8, attr->size);
     sqlite3_bind_int(stmt, 9, attr->inode);
     sqlite3_bind_int(stmt, 10, BLOCK_SIZE);
