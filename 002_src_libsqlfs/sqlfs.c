@@ -3614,7 +3614,10 @@ int sqlfs_get_value(sqlfs_t *sqlfs, const char *key, key_value *value,
                     size_t begin, size_t end)
 {
     int r = SQLITE_OK;
-    begin_transaction(get_sqlfs(sqlfs));
+    if (begin_operation(sqlfs, READ_OPERATION) != 0)
+    {
+        return 0;
+    }
     if (check_parent_access(sqlfs, key) != 0)
         r = SQLITE_ERROR;
     else if (sqlfs_proc_access(sqlfs, key, R_OK | F_OK) != 0)
@@ -3622,7 +3625,10 @@ int sqlfs_get_value(sqlfs_t *sqlfs, const char *key, key_value *value,
     else
         r = get_value(get_sqlfs(sqlfs), key, value, begin, end);
 
-    commit_transaction(get_sqlfs(sqlfs), 1);
+    if (end_operation(sqlfs, 0) != 0)
+    {
+        return 0;
+    }
     if (r == SQLITE_NOTFOUND)
         return -1;
     return SQLITE_OK == r;
@@ -3632,21 +3638,31 @@ int sqlfs_set_value(sqlfs_t *sqlfs, const char *key, const key_value *value,
                     size_t begin,  size_t end)
 {
     int r = SQLITE_OK;
-    begin_transaction(get_sqlfs(sqlfs));
+    if (begin_operation(sqlfs, WRITE_OPERATION) != 0)
+    {
+        return 0;
+    }
     if (check_parent_access(sqlfs, key) != 0)
         r = SQLITE_ERROR;
     else if (sqlfs_proc_access(sqlfs, key, W_OK | F_OK) != 0)
         r = SQLITE_ERROR;
     else
         r = set_value(get_sqlfs(sqlfs), key, value, begin, end);
-    commit_transaction(get_sqlfs(sqlfs), 1);
+    /* undo everything if there was an error */
+    if (end_operation(sqlfs, (r == SQLITE_OK) ? 0 : -EIO) != 0)
+    {
+        return 0;
+    }
     return SQLITE_OK == r;
 }
 
 int sqlfs_get_attr(sqlfs_t *sqlfs, const char *key, key_attr *attr)
 {
     int i, r = 1;
-    begin_transaction(get_sqlfs(sqlfs));
+    if (begin_operation(sqlfs, READ_OPERATION) != 0)
+    {
+        return -1;
+    }
     if ((i = check_parent_access(sqlfs, key)) != 0)
     {
         if (i == -ENOENT)
@@ -3671,7 +3687,10 @@ int sqlfs_get_attr(sqlfs_t *sqlfs, const char *key, key_attr *attr)
         else if (i == SQLITE_NOTFOUND)
             r = -1;
     }
-    commit_transaction(get_sqlfs(sqlfs), 1);
+    if (end_operation(sqlfs, 0) != 0)
+    {
+        return -1;   /* the database can not be read */
+    }
     return r;
 }
 
@@ -3679,7 +3698,10 @@ int sqlfs_set_attr(sqlfs_t *sqlfs, const char *key, const key_attr *attr)
 {
     int r = SQLITE_OK;
 
-    begin_transaction(get_sqlfs(sqlfs));
+    if (begin_operation(sqlfs, WRITE_OPERATION) != 0)
+    {
+        return 0;
+    }
     if (check_parent_access(sqlfs, key) != 0)
         r = SQLITE_ERROR;
     else if (sqlfs_proc_access(sqlfs, key, W_OK | F_OK) != 0)
@@ -3687,7 +3709,11 @@ int sqlfs_set_attr(sqlfs_t *sqlfs, const char *key, const key_attr *attr)
     else
         r = set_attr(get_sqlfs(sqlfs), key, attr);
 
-    commit_transaction(get_sqlfs(sqlfs), 1);
+    /* undo everything if there was an error */
+    if (end_operation(sqlfs, (r == SQLITE_OK) ? 0 : -EIO) != 0)
+    {
+        return 0;
+    }
     return SQLITE_OK == r;
 }
 
@@ -3725,7 +3751,11 @@ int sqlfs_break_transaction(sqlfs_t *sqlfs)
 int sqlfs_set_type(sqlfs_t *sqlfs, const char *key, const char *type)
 {
     int r = SQLITE_DONE;
-    begin_transaction(get_sqlfs(sqlfs));
+    int begin_result = begin_operation(sqlfs, WRITE_OPERATION);
+    if (begin_result != 0)
+    {
+        return (begin_result == -EBUSY) ? 2 : 0;
+    }
     if (check_parent_access(sqlfs, key) != 0)
         r = SQLITE_ERROR;
     else if (sqlfs_proc_access(sqlfs, key, W_OK | F_OK) != 0)
@@ -3733,10 +3763,12 @@ int sqlfs_set_type(sqlfs_t *sqlfs, const char *key, const char *type)
     else
         r = key_set_type(get_sqlfs(sqlfs), key, type);
 
-    commit_transaction(get_sqlfs(sqlfs), 1);
-    if (r == SQLITE_BUSY)
+    int result = end_operation(sqlfs, (r == SQLITE_DONE) ? 0 : -EIO);
+    if (result == -EBUSY)
+    {
         return 2;
-    return (r == SQLITE_DONE);
+    }
+    return (result == 0);
 }
 
 
