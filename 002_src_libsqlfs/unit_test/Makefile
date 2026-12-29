@@ -33,6 +33,7 @@
 #   make test_errors           - broken database and SQL error tests
 #   make test_instances        - per thread instance and close_all tests
 #   make test_crash_recovery   - kill the process and check the database
+#   make test_known_bugs       - known bugs of sqlfs.c, each test fails until fixed
 #   make asan_all              - all tests with AddressSanitizer
 #   make tsan_all              - all tests with ThreadSanitizer
 #   make ubsan_all             - all tests with UBSanitizer
@@ -95,7 +96,8 @@ ALL_BINS := $(BIN_DIR)/test_open_close \
             $(BIN_DIR)/test_special_ops \
             $(BIN_DIR)/test_errors \
             $(BIN_DIR)/test_instances \
-            $(BIN_DIR)/test_crash_recovery
+            $(BIN_DIR)/test_crash_recovery \
+            $(BIN_DIR)/test_known_bugs
 
 .PHONY: all test_all test_open_close test_directory test_file_io \
         test_transaction test_attributes test_rename test_readdir \
@@ -108,6 +110,7 @@ ALL_BINS := $(BIN_DIR)/test_open_close \
         test_errors \
         test_instances \
         test_crash_recovery \
+        test_known_bugs \
         asan_all tsan_all ubsan_all clean build_all objs
 
 all: test_all
@@ -258,6 +261,11 @@ $(BIN_DIR)/test_crash_recovery: test_crash_recovery.c objs | $(BIN_DIR)
 	$(CC) $(CFLAGS) $(CFLAGS_EXTRA) $< $(BUILD_DIR)/sqlfs.o $(BUILD_DIR)/sqlite3.o -o $@ $(LDLIBS)
 	@echo "  -> $@"
 
+$(BIN_DIR)/test_known_bugs: test_known_bugs.c objs | $(BIN_DIR)
+	@echo "=== Building test_known_bugs ==="
+	$(CC) $(CFLAGS) $(CFLAGS_EXTRA) $< $(BUILD_DIR)/sqlfs.o $(BUILD_DIR)/sqlite3.o -o $@ $(LDLIBS)
+	@echo "  -> $@"
+
 # ============================================================
 #  Build ALL binaries (fails fast on compile errors)
 # ============================================================
@@ -405,6 +413,12 @@ test_crash_recovery: $(BIN_DIR)/test_crash_recovery
 	@echo "  Running: Crash Recovery Tests"
 	@echo "============================================================"
 	./$(BIN_DIR)/test_crash_recovery
+
+test_known_bugs: $(BIN_DIR)/test_known_bugs
+	@echo ""; echo "============================================================"
+	@echo "  Running: Known Bugs"
+	@echo "============================================================"
+	./$(BIN_DIR)/test_known_bugs
 
 # ============================================================
 #  Run ALL tests
