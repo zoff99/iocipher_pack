@@ -3612,12 +3612,9 @@ static void * sqlfs_t_init(const char *db_file, const char *password)
     {
         printf("sqlfs_t_init:sqlite3_open PROBLEM\n");
         show_msg(stderr, "Cannot open the database file %s\n", db_file);
-        if (sql_fs)
-        {
-            // HINT: not sure if we need this here or not.
-            // printf("uuuuuuu:002_______finalize\n");
-            // sqlfs_t_finalize(sql_fs);
-        }
+        /* sqlite3_open() needs a close even if it has failed */
+        sqlite3_close(sql_fs->db);
+        free(sql_fs);
         // printf("uuuuuuu:002\n");
         return 0;
     }

@@ -14,6 +14,7 @@
 #include <stdint.h>
 #include <sys/wait.h>
 #include <unistd.h>
+#include "sqlite3.h"
 #include "test_framework.h"
 #include "../sqlfs.h"
 
@@ -597,6 +598,23 @@ static bool t_inode_is_unique_in_second_database(void)
     return true;
 }
 
+/* ---- errors of the database ---- */
+
+/* open a database in a directory that does not exist */
+static bool t_failed_open_does_not_leak_memory(void)
+{
+    sqlfs_t *missing = NULL;
+
+    T_ASSERT_INT_EQ(sqlfs_open("/no/such/dir/x.db", &missing), 0, "open");
+    sqlite3_int64 before = sqlite3_memory_used();
+    for (int i = 0; i < 20; i++)
+    {
+        sqlfs_open("/no/such/dir/x.db", &missing);
+    }
+    T_ASSERT_INT_EQ(sqlite3_memory_used(), before, "memory in use");
+    return true;
+}
+
 /* ---- encryption ---- */
 
 #ifdef HAVE_LIBSQLCIPHER
@@ -707,6 +725,10 @@ int main(void)
     RUN_ISOLATED(t_use_database_after_detach_thread);
     RUN_ISOLATED(t_init_does_not_leak_thread_keys);
     RUN_ISOLATED(t_inode_is_unique_in_second_database);
+    SUITE_END();
+
+    TEST_SUITE("errors of the database");
+    RUN_ISOLATED(t_failed_open_does_not_leak_memory);
     SUITE_END();
 
 #ifdef HAVE_LIBSQLCIPHER

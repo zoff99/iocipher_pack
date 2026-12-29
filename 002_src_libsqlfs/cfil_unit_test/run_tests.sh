@@ -20,7 +20,8 @@ BUILD_MAX_TIME=3000        # seconds to compile SQLCipher and sqlfs
 export CFLAGS="-DOMIT_MEMLOCK"
 
 TEST_FLAGS="-std=c99 -g -O1 -pthread -D_GNU_SOURCE=1 -DHAVE_LIBSQLCIPHER \
-    -I$WORK_DIR -I$WORK_DIR/unit_test -I$WORK_DIR/cfil_unit_test"
+    -I$WORK_DIR -I$WORK_DIR/sqlcipher -I$WORK_DIR/unit_test \
+    -I$WORK_DIR/cfil_unit_test"
 TEST_LIBS="$WORK_DIR/libsqlfs.a $WORK_DIR/sqlite3.a \
     $OPENSSL_DIR/lib/libcrypto.a -lm"
 
