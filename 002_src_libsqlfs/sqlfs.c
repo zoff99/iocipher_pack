@@ -852,6 +852,7 @@ static int remove_key_subtree_with_exclusion(sqlfs_t *sqlfs, const char *key, co
             return r;
         }
         sqlite3_bind_text(stmt, 1, pattern, -1, SQLITE_STATIC);
+        sqlite3_bind_text(stmt, 2, n_pattern, -1, SQLITE_STATIC);
         r = sql_step(stmt);
         if (r != SQLITE_DONE)
         {
