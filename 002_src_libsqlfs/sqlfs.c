@@ -2569,8 +2569,14 @@ int sqlfs_proc_rename(sqlfs_t *sqlfs, const char *from, const char *to)
         {
             if (!key_is_dir(get_sqlfs(sqlfs), to))
                 result = -ENOTDIR;
-            else if (get_dir_children_num(get_sqlfs(sqlfs), to) >= 0)
-                result = -ENOTEMPTY;
+            else
+            {
+                int children = get_dir_children_num(get_sqlfs(sqlfs), to);
+                if (children > 0)
+                    result = -ENOTEMPTY;
+                else if (children < 0)
+                    result = -EBUSY;
+            }
         }
         if (result == 0)
             result = rename_dir_children(get_sqlfs(sqlfs), from, to);
