@@ -30,6 +30,7 @@
 #   make test_random_tree      - random directory operations compared to the host
 #   make test_key_value        - key, value and attribute function tests
 #   make test_special_ops      - rarely used and refused operations tests
+#   make test_errors           - broken database and SQL error tests
 #   make asan_all              - all tests with AddressSanitizer
 #   make tsan_all              - all tests with ThreadSanitizer
 #   make ubsan_all             - all tests with UBSanitizer
@@ -89,7 +90,8 @@ ALL_BINS := $(BIN_DIR)/test_open_close \
             $(BIN_DIR)/test_random_io \
             $(BIN_DIR)/test_random_tree \
             $(BIN_DIR)/test_key_value \
-            $(BIN_DIR)/test_special_ops
+            $(BIN_DIR)/test_special_ops \
+            $(BIN_DIR)/test_errors
 
 .PHONY: all test_all test_open_close test_directory test_file_io \
         test_transaction test_attributes test_rename test_readdir \
@@ -99,6 +101,7 @@ ALL_BINS := $(BIN_DIR)/test_open_close \
         test_random_tree \
         test_key_value \
         test_special_ops \
+        test_errors \
         asan_all tsan_all ubsan_all clean build_all objs
 
 all: test_all
@@ -234,6 +237,11 @@ $(BIN_DIR)/test_special_ops: test_special_ops.c objs | $(BIN_DIR)
 	$(CC) $(CFLAGS) $(CFLAGS_EXTRA) $< $(BUILD_DIR)/sqlfs.o $(BUILD_DIR)/sqlite3.o -o $@ $(LDLIBS)
 	@echo "  -> $@"
 
+$(BIN_DIR)/test_errors: test_errors.c objs | $(BIN_DIR)
+	@echo "=== Building test_errors ==="
+	$(CC) $(CFLAGS) $(CFLAGS_EXTRA) $< $(BUILD_DIR)/sqlfs.o $(BUILD_DIR)/sqlite3.o -o $@ $(LDLIBS)
+	@echo "  -> $@"
+
 # ============================================================
 #  Build ALL binaries (fails fast on compile errors)
 # ============================================================
@@ -363,6 +371,12 @@ test_special_ops: $(BIN_DIR)/test_special_ops
 	@echo "  Running: Special Operations Tests"
 	@echo "============================================================"
 	./$(BIN_DIR)/test_special_ops
+
+test_errors: $(BIN_DIR)/test_errors
+	@echo ""; echo "============================================================"
+	@echo "  Running: Error Tests"
+	@echo "============================================================"
+	./$(BIN_DIR)/test_errors
 
 # ============================================================
 #  Run ALL tests
