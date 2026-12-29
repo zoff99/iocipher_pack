@@ -3844,7 +3844,12 @@ static int generate_sqlcipher_raw_key(const uint8_t *bytes, size_t byteslen,
 int sqlfs_open_key(const char *db_file, const uint8_t *key, size_t keylen, sqlfs_t **psqlfs)
 {
     // printf("XXXXXXXXXXXXXX:000\n");
-    sqlfs_init_key(db_file, key, keylen);
+    /* never continue without a key: the database would not be encrypted */
+    if (sqlfs_init_key(db_file, key, keylen) != 0)
+    {
+        *psqlfs = 0;
+        return 0;
+    }
     *psqlfs = sqlfs_t_init(db_file, cached_password);
 
     // printf("XXXXXXXXXXXXXX:001\n");
