@@ -40,6 +40,7 @@ Foundation, Inc., 51 Franklin Street, Fifth Floor, Boston, MA  02110-1301  USA
 #include <string.h>
 #include <unistd.h>
 #include <limits.h>
+#include <float.h>
 #include <sys/types.h>
 #include <sys/stat.h>
 #include <sys/time.h>
@@ -4127,6 +4128,28 @@ static void append_json_string(sqlite3_str *out, const char *s)
     sqlite3_str_appendchar(out, 1, '"');
 }
 
+/* Append a floating point number to out, so that it is valid JSON. */
+static void append_json_double(sqlite3_str *out, double value)
+{
+    char text[64];
+
+    /* JSON has no infinity */
+    if (value > DBL_MAX || value < -DBL_MAX)
+    {
+        sqlite3_str_appendall(out, "null");
+        return;
+    }
+
+    /* "%f" has 6 digits after the point. If that is not enough, for
+     * example for 0.0000001, then write all digits. */
+    sqlite3_snprintf(sizeof(text), text, "%f", value);
+    if (strtod(text, NULL) != value)
+    {
+        sqlite3_snprintf(sizeof(text), text, "%!.17g", value);
+    }
+    sqlite3_str_appendall(out, text);
+}
+
 /* Run a query (SELECT / PRAGMA) and return ALL result rows as one JSON
  * array string, e.g. [{"count(*)":3}]. Column names become object keys,
  * BLOBs are rendered as "<blob N bytes>". Returns NULL on error.
@@ -4166,7 +4189,7 @@ char *sqlfs_query_json(sqlfs_t *sqlfs, const char *sql)
                     sqlite3_str_appendf(out, "%lld", sqlite3_column_int64(stmt, c));
                     break;
                 case SQLITE_FLOAT:
-                    sqlite3_str_appendf(out, "%f", sqlite3_column_double(stmt, c));
+                    append_json_double(out, sqlite3_column_double(stmt, c));
                     break;
                 case SQLITE_NULL:
                     sqlite3_str_appendall(out, "null");
