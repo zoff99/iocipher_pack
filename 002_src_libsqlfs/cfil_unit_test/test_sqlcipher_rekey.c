@@ -156,6 +156,20 @@ static bool t_password_with_special_characters(void)
     return true;
 }
 
+static bool t_too_long_new_password_is_refused(void)
+{
+    char password[MAX_PASSWORD_LENGTH + 2];
+
+    memset(password, 'p', sizeof(password));
+    password[sizeof(password) - 1] = '\0';
+    T_ASSERT_TRUE(create_db(), "create");
+    T_ASSERT_INT_EQ(sqlfs_change_password(DB, OLD_PASSWORD, password), 0,
+                    "the new password is too long");
+    T_ASSERT_TRUE(password_works(OLD_PASSWORD), "old password still works");
+    delete_db();
+    return true;
+}
+
 /* ---- tests: raw key ---- */
 
 static bool t_rekey(void)
@@ -210,6 +224,7 @@ int main(void)
     RUN_TEST(t_change_password_while_open_is_refused);
     RUN_TEST(t_similar_passwords_are_refused);
     RUN_TEST(t_password_with_special_characters);
+    RUN_TEST(t_too_long_new_password_is_refused);
     SUITE_END();
 
     TEST_SUITE("raw key");

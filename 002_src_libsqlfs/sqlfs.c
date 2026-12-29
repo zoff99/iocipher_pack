@@ -3886,7 +3886,11 @@ int sqlfs_rekey(const char *db_file_name, const uint8_t *old_key, size_t old_key
 
 int sqlfs_open_password(const char *db_file, const char *password, sqlfs_t **psqlfs)
 {
-    sqlfs_init_password(db_file, password);
+    if (sqlfs_init_password(db_file, password) != 0)
+    {
+        *psqlfs = 0;
+        return 0;
+    }
     *psqlfs = sqlfs_t_init(db_file, password);
 
     if (*psqlfs == 0)
@@ -3905,6 +3909,13 @@ int sqlfs_change_password(const char *db_file_name, const char *old_password, co
     {
         show_msg(stderr, "ERROR: Cannot change password on open sqlfs! (%i open)\n",
                  instance_count);
+        return 0;
+    }
+
+    /* else the database could never be opened again */
+    if (strlen(new_password) > MAX_PASSWORD_LENGTH)
+    {
+        show_msg(stderr, "ERROR: New password is too long!\n");
         return 0;
     }
 
