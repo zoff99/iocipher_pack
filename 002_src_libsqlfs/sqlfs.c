@@ -2181,7 +2181,11 @@ int sqlfs_proc_getattr(sqlfs_t *sqlfs, const char *path, sqlfs_stat *stbuf)
     key_attr attr = { 0, 0, 0, 0, 0, 0, 0, 0, 0, 0 };
     int r, result = 0;
 
-    begin_transaction(get_sqlfs(sqlfs));
+    result = begin_operation(sqlfs, READ_OPERATION);
+    if (result != 0)
+    {
+        return result;
+    }
     CHECK_PARENT_PATH(path);
     CHECK_READ(path);
 
@@ -2217,8 +2221,7 @@ int sqlfs_proc_getattr(sqlfs_t *sqlfs, const char *path, sqlfs_stat *stbuf)
     }
     else
         result =   -ENOENT;
-    commit_transaction(get_sqlfs(sqlfs), 1);
-    return result;
+    return end_operation(sqlfs, result);
 }
 
 static int gid_in_supp_groups(gid_t gid)
@@ -2256,6 +2259,11 @@ int sqlfs_proc_access(sqlfs_t *sqlfs, const char *path, int mask)
 {
 
     int r = SQLITE_OK, result = 0;
+    result = begin_operation(sqlfs, READ_OPERATION);
+    if (result != 0)
+    {
+        return result;
+    }
 #ifdef HAVE_LIBFUSE
     gid_t gid = getegid();
     uid_t uid = geteuid();
@@ -2267,8 +2275,6 @@ int sqlfs_proc_access(sqlfs_t *sqlfs, const char *path, int mask)
     uid_t fuid = UINT_MAX;
     gid_t fgid = UINT_MAX;
     mode_t fmode = 0;
-
-    begin_transaction(get_sqlfs(sqlfs));
 
 #ifdef __MINGW32__
     // HINT: on windows we bypass the UID check by setting uid=0 (root user)
@@ -2285,8 +2291,7 @@ int sqlfs_proc_access(sqlfs_t *sqlfs, const char *path, int mask)
         else if (i == 2)
             result = -EBUSY;
 
-        commit_transaction(get_sqlfs(sqlfs), 1);
-        return result;
+        return end_operation(sqlfs, result);
     }
 
     if (mask & F_OK)
@@ -2349,8 +2354,7 @@ int sqlfs_proc_access(sqlfs_t *sqlfs, const char *path, int mask)
     else
         result = -EIO;
 
-    commit_transaction(get_sqlfs(sqlfs), 1);
-    return result;
+    return end_operation(sqlfs, result);
 }
 
 int sqlfs_proc_readlink(sqlfs_t *sqlfs, const char *path, char *buf, size_t size)
@@ -2363,7 +2367,11 @@ int sqlfs_proc_readlink(sqlfs_t *sqlfs, const char *path, char *buf, size_t size
     {
         return -EINVAL;
     }
-    begin_transaction(get_sqlfs(sqlfs));
+    result = begin_operation(sqlfs, READ_OPERATION);
+    if (result != 0)
+    {
+        return result;
+    }
     CHECK_PARENT_PATH(path);
     CHECK_READ(path);
     r = get_attr(get_sqlfs(sqlfs), path, &attr);
@@ -2394,8 +2402,7 @@ int sqlfs_proc_readlink(sqlfs_t *sqlfs, const char *path, char *buf, size_t size
         }
     }
     clean_attr(&attr);
-    commit_transaction(get_sqlfs(sqlfs), 1);
-    return result;
+    return end_operation(sqlfs, result);
 }
 
 #undef INDEX
@@ -2411,20 +2418,22 @@ int sqlfs_proc_readdir(sqlfs_t *sqlfs, const char *path, void *buf, fuse_fill_di
     char *pattern;
     char *lpath;
     sqlite3_stmt *stmt;
-    begin_transaction(get_sqlfs(sqlfs));
+    result = begin_operation(sqlfs, READ_OPERATION);
+    if (result != 0)
+    {
+        return result;
+    }
     CHECK_PARENT_PATH(path);
     CHECK_DIR_READ(path);
 
     i = key_is_dir(get_sqlfs(sqlfs), path);
     if (i == 0)
     {
-        commit_transaction(get_sqlfs(sqlfs), 1);
-        return -ENOTDIR;
+        return end_operation(sqlfs, -ENOTDIR);
     }
     else if (i == 2)
     {
-        commit_transaction(get_sqlfs(sqlfs), 1);
-        return -EBUSY;
+        return end_operation(sqlfs, -EBUSY);
     }
 
     lpath = strdup(path);
@@ -2480,7 +2489,7 @@ int sqlfs_proc_readdir(sqlfs_t *sqlfs, const char *path, void *buf, fuse_fill_di
         }
         sqlite3_reset(stmt);
     }
-    commit_transaction(get_sqlfs(sqlfs), 1);
+    result = end_operation(sqlfs, result);
     free(lpath);
     free(pattern);
     return result;
@@ -3277,20 +3286,22 @@ int sqlfs_proc_read(sqlfs_t *sqlfs, const char *path, char *buf, size_t size, sq
     key_value value = { 0, 0 };
     size_t existing_size = 0;
 
-    begin_transaction(get_sqlfs(sqlfs));
+    result = begin_operation(sqlfs, READ_OPERATION);
+    if (result != 0)
+    {
+        return result;
+    }
     CHECK_PARENT_PATH(path);
     CHECK_READ(path);
 
     i = key_is_dir(get_sqlfs(sqlfs), path);
     if (i == 1)
     {
-        commit_transaction(get_sqlfs(sqlfs), 1);
-        return -EISDIR;
+        return end_operation(sqlfs, -EISDIR);
     }
     else if (i == 2)
     {
-        commit_transaction(get_sqlfs(sqlfs), 1);
-        return -EBUSY;
+        return end_operation(sqlfs, -EBUSY);
     }
 
     /*if (fi)
@@ -3300,8 +3311,7 @@ int sqlfs_proc_read(sqlfs_t *sqlfs, const char *path, char *buf, size_t size, sq
     i = key_exists(get_sqlfs(sqlfs), path, &existing_size);
     if (i == 2)
     {
-        commit_transaction(get_sqlfs(sqlfs), 1);
-        return -EBUSY;
+        return end_operation(sqlfs, -EBUSY);
     }
 
     /* get_value() would read the whole file if size and offset are 0 */
@@ -3322,8 +3332,7 @@ int sqlfs_proc_read(sqlfs_t *sqlfs, const char *path, char *buf, size_t size, sq
             result = size;
     }
 
-    commit_transaction(get_sqlfs(sqlfs), 1);
-    return result;
+    return end_operation(sqlfs, result);
 }
 
 int sqlfs_proc_write(sqlfs_t *sqlfs, const char *path, const char *buf, size_t size, sqlfs_off_t offset,
@@ -3744,7 +3753,11 @@ int sqlfs_list_keys(sqlfs_t *sqlfs, const char *pattern, void *buf, fuse_fill_di
     char tmp[PATH_MAX];
     char *lpath;
     sqlite3_stmt *stmt;
-    begin_transaction(get_sqlfs(sqlfs));
+    result = begin_operation(sqlfs, READ_OPERATION);
+    if (result != 0)
+    {
+        return result;
+    }
 
     lpath = strdup(pattern);
     remove_tail_slash(lpath);
@@ -3789,7 +3802,7 @@ int sqlfs_list_keys(sqlfs_t *sqlfs, const char *pattern, void *buf, fuse_fill_di
         }
         sqlite3_reset(stmt);
     }
-    commit_transaction(get_sqlfs(sqlfs), 1);
+    result = end_operation(sqlfs, result);
     free(lpath);
     return result;
 }
