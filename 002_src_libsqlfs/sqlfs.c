@@ -2757,6 +2757,11 @@ int sqlfs_proc_truncate(sqlfs_t *sqlfs, const char *path, sqlfs_off_t size)
     size_t existing_size = 0;
     key_value value = { 0, 0 };
 
+    if (size < 0)
+    {
+        return -EINVAL;
+    }
+
     begin_transaction(get_sqlfs(sqlfs));
     CHECK_PARENT_PATH(path);
     CHECK_WRITE(path);
@@ -3058,6 +3063,12 @@ int sqlfs_proc_write(sqlfs_t *sqlfs, const char *path, const char *buf, size_t s
     int i, r, result = 0;
     size_t existing_size = 0;
     key_value value = { 0, 0 };
+
+    /* the offset is ignored when appending */
+    if ((offset < 0) && !(mode_flags & O_APPEND))
+    {
+        return -EINVAL;
+    }
 
     begin_transaction(get_sqlfs(sqlfs));
 

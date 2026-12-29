@@ -371,6 +371,17 @@ static bool t_truncate_to_negative_size(void)
     return true;
 }
 
+static bool t_write_to_negative_offset(void)
+{
+    setup();
+    write_text("/a.txt", "hello");
+    T_ASSERT_TRUE(sqlfs_proc_write(fs, "/a.txt", "x", 1, -1000, O_RDWR) < 0,
+                  "must fail");
+    T_ASSERT_TRUE(file_has_text("/a.txt", "hello"), "file is unchanged");
+    teardown();
+    return true;
+}
+
 /* bytes in a gap must be 0, not old bytes from the stack */
 static bool t_set_value_gap_is_zero(void)
 {
@@ -661,6 +672,7 @@ int main(void)
     RUN_ISOLATED(t_path_longer_than_path_max);
     RUN_ISOLATED(t_rename_dir_to_too_long_path);
     RUN_ISOLATED(t_truncate_to_negative_size);
+    RUN_ISOLATED(t_write_to_negative_offset);
     RUN_ISOLATED(t_set_value_gap_is_zero);
     SUITE_END();
 
