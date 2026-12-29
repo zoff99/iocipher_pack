@@ -299,6 +299,12 @@ static void create_test_files(void)
     write_text("/dir/sub/three", "3");
     sqlfs_proc_mkdir(fs, "/empty", 0755);
     sqlfs_proc_symlink(fs, "/file", "/link");
+
+    /* Files in a directory that does not exist. Older versions of sqlfs
+     * could leave this behind. */
+    sqlite3_exec(fs->db, "INSERT INTO meta_data (key, type) "
+                 "VALUES ('/broken/one', 'blob'), ('/broken/two', 'blob')",
+                 NULL, NULL, NULL);
 }
 
 static int ignore_entry(void *buf, const char *name, const struct stat *st,
@@ -430,14 +436,11 @@ static int do_rename_dir(void)
     return sqlfs_proc_rename(fs, "/dir", "/new");
 }
 
-/* There are entries below "/new", but "/new" itself does not exist. This can
- * be left over from older versions of sqlfs, rename must replace them. */
+/* There are entries below "/broken", but "/broken" itself does not exist, see
+ * create_test_files(). Rename must replace them. */
 static int do_rename_dir_over_old_entries(void)
 {
-    sqlite3_exec(fs->db, "INSERT OR IGNORE INTO meta_data (key, type) "
-                 "VALUES ('/new/one', 'blob'), ('/new/two', 'blob')",
-                 NULL, NULL, NULL);
-    return sqlfs_proc_rename(fs, "/dir", "/new");
+    return sqlfs_proc_rename(fs, "/dir", "/broken");
 }
 
 static int do_symlink(void)
