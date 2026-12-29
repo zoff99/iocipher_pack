@@ -143,8 +143,10 @@ Test Coverage
 <img src="https://github.com/zoff99/iocipher_pack/releases/download/nightly/coverage_c_screen.png" width="60%">
 
 This shows how much of [sqlfs.c](https://github.com/zoff99/iocipher_pack/blob/master/002_src_libsqlfs/sqlfs.c) runs during the C unit tests, with normal SQLite and with SQLCipher together.
-"Missing" lists the line numbers that no test has reached.
-It does not include the Java and JNI code.<br>
+<br><br>
+The column "Missing" does not mean that code is missing. It lists the line numbers in `sqlfs.c` that never ran in any test, so no test checks them. Most of them are extra safety checks for errors that should never happen.
+<br><br>
+The coverage does not include the Java and JNI code.<br>
 The image is made by the [CI](https://github.com/zoff99/iocipher_pack/actions/workflows/coverage.yml) from the real output of the tests. The git commit and the date at the bottom show how old it is.
 
 ```
