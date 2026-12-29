@@ -27,6 +27,7 @@
 #   make test_raw_sql          - raw SQL exec / JSON query tests
 #   make test_compact          - compact (VACUUM) tests
 #   make test_random_io        - random file operations compared to a model
+#   make test_random_tree      - random directory operations compared to the host
 #   make asan_all              - all tests with AddressSanitizer
 #   make tsan_all              - all tests with ThreadSanitizer
 #   make ubsan_all             - all tests with UBSanitizer
@@ -83,13 +84,15 @@ ALL_BINS := $(BIN_DIR)/test_open_close \
             $(BIN_DIR)/test_threading \
             $(BIN_DIR)/test_raw_sql \
             $(BIN_DIR)/test_compact \
-            $(BIN_DIR)/test_random_io
+            $(BIN_DIR)/test_random_io \
+            $(BIN_DIR)/test_random_tree
 
 .PHONY: all test_all test_open_close test_directory test_file_io \
         test_transaction test_attributes test_rename test_readdir \
         test_symlink test_metadata test_open_flags test_large_files \
         test_path_resolution test_threading test_raw_sql test_compact \
         test_random_io \
+        test_random_tree \
         asan_all tsan_all ubsan_all clean build_all objs
 
 all: test_all
@@ -210,6 +213,11 @@ $(BIN_DIR)/test_random_io: test_random_io.c objs | $(BIN_DIR)
 	$(CC) $(CFLAGS) $(CFLAGS_EXTRA) $< $(BUILD_DIR)/sqlfs.o $(BUILD_DIR)/sqlite3.o -o $@ $(LDLIBS)
 	@echo "  -> $@"
 
+$(BIN_DIR)/test_random_tree: test_random_tree.c objs | $(BIN_DIR)
+	@echo "=== Building test_random_tree ==="
+	$(CC) $(CFLAGS) $(CFLAGS_EXTRA) $< $(BUILD_DIR)/sqlfs.o $(BUILD_DIR)/sqlite3.o -o $@ $(LDLIBS)
+	@echo "  -> $@"
+
 # ============================================================
 #  Build ALL binaries (fails fast on compile errors)
 # ============================================================
@@ -321,6 +329,12 @@ test_random_io: $(BIN_DIR)/test_random_io
 	@echo "  Running: Random I/O Tests"
 	@echo "============================================================"
 	./$(BIN_DIR)/test_random_io
+
+test_random_tree: $(BIN_DIR)/test_random_tree
+	@echo ""; echo "============================================================"
+	@echo "  Running: Random Directory Tree Tests"
+	@echo "============================================================"
+	./$(BIN_DIR)/test_random_tree
 
 # ============================================================
 #  Run ALL tests
