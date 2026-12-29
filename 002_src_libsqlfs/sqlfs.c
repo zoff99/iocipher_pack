@@ -1641,6 +1641,8 @@ static int set_value(sqlfs_t *sqlfs, const char *key, const key_value *value, si
         {
             size_t end_of_this_block, old_size = 0;
 
+            /* a gap before 'begin' must be 0, not old data from the stack */
+            memset(tmp, 0, BLOCK_SIZE);
             r = get_value_block(sqlfs, key, tmp, block_no, &old_size);
             /* SQLITE_OK == read data, SQLITE_DONE == no data */
             if (r != SQLITE_OK && r != SQLITE_DONE)
