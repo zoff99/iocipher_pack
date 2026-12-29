@@ -52,6 +52,26 @@ jobs:
         make clean
         make ubsan_all
 
+  cfil_unit_test:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    permissions:
+      contents: read
+    steps:
+    - uses: actions/checkout@v7
+
+    - name: build fil-c docker image
+      run: |
+        pwd
+        cd 002_src_libsqlfs/cfil_unit_test
+        ./run_docker_cfil_unit_tests.sh build
+
+    - name: run fil-c unit tests
+      run: |
+        pwd
+        cd 002_src_libsqlfs/cfil_unit_test
+        ./run_docker_cfil_unit_tests.sh
+
   test_linux_c_unittests_screenshot:
     runs-on: ubuntu-24.04
     permissions:
