@@ -331,9 +331,8 @@ static jint Posix_preadBytes(JNIEnv* env, jobject obj, jobject javaFd, jobject j
     (*env)->ReleaseStringUTFChars(env, javaPath, path);
     (*env)->ReleaseByteArrayElements(env, javaBytes, bytes, 0);
     if (result < 0) {
-        if (result != -EIO) { // sqlfs_proc_open returns EIO on end-of-file
-            throwErrnoException(env, "pread", result);
-        }
+        // the end of the file is no error, then the result is 0
+        throwErrnoException(env, "pread", result);
         return -1;
     } else {
         return result;
