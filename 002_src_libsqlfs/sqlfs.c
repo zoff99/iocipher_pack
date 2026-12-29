@@ -2476,6 +2476,14 @@ int sqlfs_proc_rename(sqlfs_t *sqlfs, const char *from, const char *to)
         return -EINVAL;
     }
 
+    /* "/dir" can not be moved to "/dir/sub". Check this before anything
+     * else, because CHECK_PARENT_WRITE() creates missing directories. */
+    size_t from_length = strlen(from);
+    if ((strncmp(from, to, from_length) == 0) && (to[from_length] == '/'))
+    {
+        return -EINVAL;
+    }
+
     int i, r = SQLITE_OK, result = 0;
     begin_transaction(get_sqlfs(sqlfs));
     CHECK_PARENT_WRITE(from);
