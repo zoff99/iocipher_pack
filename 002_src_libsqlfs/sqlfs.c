@@ -3659,6 +3659,12 @@ static void * sqlfs_t_init(const char *db_file, const char *password)
 #endif
     // TODO: find a better place to put this --------------
 
+    /* nothing is open, so this can be another database than the last time */
+    if (instance_count == 0)
+    {
+        max_inode = 0;
+    }
+
     if (max_inode == 0)
     {
         max_inode = get_current_max_inode(sql_fs);
