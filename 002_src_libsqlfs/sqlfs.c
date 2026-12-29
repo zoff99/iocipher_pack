@@ -206,6 +206,47 @@ static __inline__ void remove_tail_slash(char *str)
     }
 }
 
+/* Make the search pattern for everything below a directory, for example
+ * "/dir" or "/dir/" gives "/dir/" plus the last part (mostly "*").
+ *
+ * The characters * ? [ have a special meaning in a GLOB pattern. If they
+ * are in the name of the directory, they are written as [*] [?] [[] so
+ * that they only match themselves.
+ *
+ * Returns a new string, the caller must free() it. */
+static char *make_glob_pattern(const char *dir, const char *last_part)
+{
+    size_t dir_length = strlen(dir);
+    size_t i, pos = 0;
+
+    /* every character of the name can become 3 characters */
+    char *pattern = malloc(3 * dir_length + strlen(last_part) + 2);
+    assert(pattern);
+
+    /* ignore a slash at the end */
+    if (dir_length > 0 && dir[dir_length - 1] == '/')
+    {
+        dir_length--;
+    }
+
+    for (i = 0; i < dir_length; i++)
+    {
+        if (dir[i] == '*' || dir[i] == '?' || dir[i] == '[')
+        {
+            pattern[pos++] = '[';
+            pattern[pos++] = dir[i];
+            pattern[pos++] = ']';
+        }
+        else
+        {
+            pattern[pos++] = dir[i];
+        }
+    }
+    pattern[pos++] = '/';
+    strcpy(pattern + pos, last_part);
+    return pattern;
+}
+
 static __inline__ char *make_str_copy(const char *str)
 {
     if (str == 0)
@@ -693,21 +734,18 @@ static int remove_key_subtree(sqlfs_t *sqlfs, const char *key)
     int r;
     const char *tail;
     sqlite3_stmt *stmt;
-    char pattern[PATH_MAX];
+    char *pattern;
     static const char *cmd1 = "delete from meta_data where key glob :pattern;";
     static const char *cmd2 = "delete from value_data where key glob :pattern;" ;
-    char *lpath;
 
-    lpath = strdup(key);
-    remove_tail_slash(lpath);
-    sprintf(pattern, "%s/*", lpath);
-    free(lpath);
+    pattern = make_glob_pattern(key, "*");
     begin_transaction(get_sqlfs(sqlfs));
     SQLITE3_PREPARE(get_sqlfs(sqlfs)->db, cmd1, -1, &stmt, &tail);
     if (r != SQLITE_OK)
     {
         show_msg(stderr, "%s\n", sqlite3_errmsg(get_sqlfs(sqlfs)->db));
         commit_transaction(get_sqlfs(sqlfs), 1);
+        free(pattern);
         return r;
     }
     sqlite3_bind_text(stmt, 1, pattern, -1, SQLITE_STATIC);
@@ -733,6 +771,7 @@ static int remove_key_subtree(sqlfs_t *sqlfs, const char *key)
         {
             show_msg(stderr, "%s\n", sqlite3_errmsg(get_sqlfs(sqlfs)->db));
             commit_transaction(get_sqlfs(sqlfs), 1);
+            free(pattern);
             return r;
         }
         sqlite3_bind_text(stmt, 1, pattern, -1, SQLITE_STATIC);
@@ -753,6 +792,7 @@ static int remove_key_subtree(sqlfs_t *sqlfs, const char *key)
         r = remove_key(sqlfs, key);
     }
     commit_transaction(get_sqlfs(sqlfs), 1);
+    free(pattern);
     return r;
 }
 
@@ -766,25 +806,22 @@ static int remove_key_subtree_with_exclusion(sqlfs_t *sqlfs, const char *key, co
     int r;
     const char *tail;
     sqlite3_stmt *stmt;
-    char pattern[PATH_MAX];
-    char n_pattern[PATH_MAX];
+    char *pattern;
+    char *n_pattern;
     static const char *cmd1 = "delete from meta_data where (key glob :pattern) and not (key glob :n_pattern) ;";
     static const char *cmd2 = "delete from value_data where (key glob :pattern) and not (key glob :n_pattern) ;" ;
     static const char *cmd3 = "select key from meta_data where (key glob :n_pattern) ;" ;
-    char *lpath;
 
-    lpath = strdup(key);
-    remove_tail_slash(lpath);
-    snprintf(pattern, sizeof(pattern), "%s/*", lpath);
-
-    snprintf(n_pattern, sizeof(n_pattern), "%s/%s", lpath, exclusion_pattern);
-    free(lpath);
+    pattern = make_glob_pattern(key, "*");
+    n_pattern = make_glob_pattern(key, exclusion_pattern);
     begin_transaction(get_sqlfs(sqlfs));
     SQLITE3_PREPARE(get_sqlfs(sqlfs)->db, cmd1, -1, &stmt, &tail);
     if (r != SQLITE_OK)
     {
         show_msg(stderr, "%s\n", sqlite3_errmsg(get_sqlfs(sqlfs)->db));
         commit_transaction(get_sqlfs(sqlfs), 1);
+        free(pattern);
+        free(n_pattern);
         return r;
     }
     sqlite3_bind_text(stmt, 1, pattern, -1, SQLITE_STATIC);
@@ -810,6 +847,8 @@ static int remove_key_subtree_with_exclusion(sqlfs_t *sqlfs, const char *key, co
         {
             show_msg(stderr, "%s\n", sqlite3_errmsg(get_sqlfs(sqlfs)->db));
             commit_transaction(get_sqlfs(sqlfs), 1);
+            free(pattern);
+            free(n_pattern);
             return r;
         }
         sqlite3_bind_text(stmt, 1, pattern, -1, SQLITE_STATIC);
@@ -836,6 +875,8 @@ static int remove_key_subtree_with_exclusion(sqlfs_t *sqlfs, const char *key, co
         {
             show_msg(stderr, "%s\n", sqlite3_errmsg(get_sqlfs(sqlfs)->db));
             commit_transaction(get_sqlfs(sqlfs), 1);
+            free(pattern);
+            free(n_pattern);
             return r;
         }
         sqlite3_bind_text(stmt, 1, n_pattern, -1, SQLITE_STATIC);
@@ -861,6 +902,8 @@ static int remove_key_subtree_with_exclusion(sqlfs_t *sqlfs, const char *key, co
             r = SQLITE_OK;
     }
     commit_transaction(get_sqlfs(sqlfs), 1);
+    free(pattern);
+    free(n_pattern);
     return r;
 }
 
@@ -941,7 +984,7 @@ static int get_dir_children_num(sqlfs_t *sqlfs, const char *path)
     const char *t, *t2;
     char *lpath = 0;
     static const char *cmd = "select key from meta_data where key glob :pattern; ";
-    char tmp[PATH_MAX];
+    char *pattern;
     sqlite3_stmt *stmt;
 
     i = key_is_dir(sqlfs, path);
@@ -952,7 +995,7 @@ static int get_dir_children_num(sqlfs_t *sqlfs, const char *path)
 
     lpath = strdup(path);
     remove_tail_slash(lpath);
-    snprintf(tmp, sizeof(tmp), "%s/*", lpath);
+    pattern = make_glob_pattern(path, "*");
     SQLITE3_PREPARE(get_sqlfs(sqlfs)->db, cmd, -1, &stmt,  &tail);
     if (r != SQLITE_OK)
     {
@@ -960,7 +1003,7 @@ static int get_dir_children_num(sqlfs_t *sqlfs, const char *path)
     }
     else
     {
-        sqlite3_bind_text(stmt, 1, tmp, -1, SQLITE_STATIC);
+        sqlite3_bind_text(stmt, 1, pattern, -1, SQLITE_STATIC);
 
         while (1)
         {
@@ -968,7 +1011,7 @@ static int get_dir_children_num(sqlfs_t *sqlfs, const char *path)
             if (r == SQLITE_ROW)
             {
                 t = (const char *)sqlite3_column_text(stmt, 0);
-                t2 = t + strlen(tmp) - 1;
+                t2 = t + strlen(lpath) + 1;
                 if (strchr(t2, '/'))
                     continue; /* grand child, etc. */
                 count++;
@@ -988,6 +1031,7 @@ static int get_dir_children_num(sqlfs_t *sqlfs, const char *path)
         sqlite3_reset(stmt);
     }
     free(lpath);
+    free(pattern);
 
     if (r == SQLITE_BUSY)
         count = -1;
@@ -2110,7 +2154,7 @@ int sqlfs_proc_readdir(sqlfs_t *sqlfs, const char *path, void *buf, fuse_fill_di
     const char *tail;
     const char *t, *t2;
     static const char *cmd = "select key, mode from meta_data where key glob :pattern; ";
-    char tmp[PATH_MAX];
+    char *pattern;
     char *lpath;
     sqlite3_stmt *stmt;
     begin_transaction(get_sqlfs(sqlfs));
@@ -2133,7 +2177,7 @@ int sqlfs_proc_readdir(sqlfs_t *sqlfs, const char *path, void *buf, fuse_fill_di
     remove_tail_slash(lpath);
     filler(buf, ".", NULL, 0);
     filler(buf, "..", NULL, 0);
-    snprintf(tmp, sizeof(tmp), "%s/*", lpath);
+    pattern = make_glob_pattern(path, "*");
 
     SQLITE3_PREPARE(get_sqlfs(sqlfs)->db, cmd, -1, &stmt,  &tail);
     if (r != SQLITE_OK)
@@ -2144,7 +2188,7 @@ int sqlfs_proc_readdir(sqlfs_t *sqlfs, const char *path, void *buf, fuse_fill_di
     }
     if (result == 0)
     {
-        sqlite3_bind_text(stmt, 1, tmp, -1, SQLITE_STATIC);
+        sqlite3_bind_text(stmt, 1, pattern, -1, SQLITE_STATIC);
 
         while (1)
         {
@@ -2180,6 +2224,7 @@ int sqlfs_proc_readdir(sqlfs_t *sqlfs, const char *path, void *buf, fuse_fill_di
     }
     commit_transaction(get_sqlfs(sqlfs), 1);
     free(lpath);
+    free(pattern);
     return result;
 }
 
@@ -2366,7 +2411,7 @@ static int rename_dir_children(sqlfs_t *sqlfs, const char *old, const char *new)
     const char *tail;
     const char *child_path, *child_filename;
     static const char *cmd = "select key, mode from meta_data where key glob :pattern; ";
-    char tmp[PATH_MAX];
+    char *pattern;
     char *lpath, *rpath;
     sqlite3_stmt *stmt;
     begin_transaction(get_sqlfs(sqlfs));
@@ -2389,7 +2434,7 @@ static int rename_dir_children(sqlfs_t *sqlfs, const char *old, const char *new)
     remove_tail_slash(lpath);
     rpath = strdup(new);
     remove_tail_slash(rpath);
-    snprintf(tmp, sizeof(tmp), "%s/*", lpath);
+    pattern = make_glob_pattern(old, "*");
 
 #undef INDEX
 #define INDEX 33
@@ -2403,7 +2448,7 @@ static int rename_dir_children(sqlfs_t *sqlfs, const char *old, const char *new)
 
     if (result == 0)
     {
-        sqlite3_bind_text(stmt, 1, tmp, -1, SQLITE_STATIC);
+        sqlite3_bind_text(stmt, 1, pattern, -1, SQLITE_STATIC);
         while (1)
         {
             r = sql_step(stmt);
@@ -2466,6 +2511,7 @@ static int rename_dir_children(sqlfs_t *sqlfs, const char *old, const char *new)
     commit_transaction(get_sqlfs(sqlfs), 1);
     free(lpath);
     free(rpath);
+    free(pattern);
     return result;
 }
 
