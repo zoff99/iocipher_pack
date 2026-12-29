@@ -70,6 +70,9 @@ struct sqlfs_t
     sqlite3 *db;
     int transaction_level;
     int in_transaction;
+    /* the first SQLite error in the current transaction, or SQLITE_OK.
+     * If it is set, then the transaction must not be committed. */
+    int db_error;
     mode_t default_mode;
     
     sqlite3_stmt *stmts[200];
@@ -110,7 +113,10 @@ struct sqlfs_t
     if (r == SQLITE_OK) \
         get_sqlfs(sqlfs)->stmts[INDEX] = stmt; \
     else \
-        get_sqlfs(sqlfs)->stmts[INDEX] = 0;
+    {\
+        get_sqlfs(sqlfs)->stmts[INDEX] = 0; \
+        remember_db_error(get_sqlfs(sqlfs), r); \
+    }
 
 static const size_t BLOCK_SIZE = 8192;
 
@@ -169,14 +175,63 @@ static void prepstmtcount(sqlite3 *db)
     printf("prepstmtcount=%d\n", count);
 }
 
-static __inline__ int sql_step(sqlite3_stmt *stmt)
+/* Keep the first error of a transaction, so that commit_transaction()
+ * knows that something has failed. */
+static void remember_db_error(sqlfs_t *s, int r)
 {
-    int r, i;
-    for (i = 0; i < (1 * 1000 / 100); i++)
+    if (s->db_error == SQLITE_OK)
+    {
+        s->db_error = r;
+    }
+}
+
+/* Run a statement, but do not remember an error. */
+static int sql_step_unchecked(sqlite3_stmt *stmt)
+{
+    int r = SQLITE_BUSY;
+    int i;
+
+    for (i = 0; i < 10; i++)
     {
         r = sqlite3_step(stmt);
         if (r != SQLITE_BUSY)
+        {
             break;
+        }
+    }
+    return r;
+}
+
+/* Run a statement. If this fails, the transaction can not be committed. */
+static int sql_step(sqlfs_t *s, sqlite3_stmt *stmt)
+{
+    int r;
+
+    /* After some errors SQLite does a rollback on its own. Then a change
+     * must not be stored alone, without the other changes before it. */
+    if (s->in_transaction && sqlite3_get_autocommit(s->db)
+            && !sqlite3_stmt_readonly(stmt))
+    {
+        r = SQLITE_ABORT;
+    }
+    else
+    {
+        r = sql_step_unchecked(stmt);
+    }
+
+    if (r == SQLITE_ERROR)
+    {
+        /* statements that were made with sqlite3_prepare() only return
+         * SQLITE_ERROR here, the exact error comes from sqlite3_reset() */
+        r = sqlite3_reset(stmt);
+        if (r == SQLITE_OK)
+        {
+            r = SQLITE_ERROR;
+        }
+    }
+    if (r != SQLITE_ROW && r != SQLITE_DONE)
+    {
+        remember_db_error(s, r);
     }
     return r;
 }
@@ -307,6 +362,41 @@ void clean_value(key_value *value)
 #undef INDEX
 #define INDEX 100
 
+/* Other connections can change the database schema, for example with
+ * sqlfs_compact(). Then every prepared statement would fail once. So check
+ * this first, and throw the old statements away if needed. This is only
+ * allowed when no statement is running. */
+static void renew_old_statements(sqlfs_t *sqlfs)
+{
+    static const char *cmd = "select 1 from meta_data limit 1;";
+    sqlite3_stmt *stmt;
+    const char *tail;
+    int i, r;
+
+    SQLITE3_PREPARE(get_sqlfs(sqlfs)->db, cmd, -1,  &stmt,  &tail);
+    if (r == SQLITE_OK)
+    {
+        r = sql_step_unchecked(stmt);
+        sqlite3_reset(stmt);
+    }
+    if (r != SQLITE_ROW && r != SQLITE_DONE)
+    {
+        for (i = 0; i < (int)(sizeof(sqlfs->stmts) / sizeof(sqlfs->stmts[0])); i++)
+        {
+            sqlite3_finalize(sqlfs->stmts[i]);   /* NULL is allowed */
+            sqlfs->stmts[i] = 0;
+        }
+    }
+    /* the next statement finds out if there is a real problem */
+    sqlfs->db_error = SQLITE_OK;
+}
+
+#undef INDEX
+#define INDEX 101
+
+/* Start a transaction, or go one level deeper if there is one already.
+ * If this returns an error, then the level was not changed and
+ * commit_transaction() must not be called. */
 static int begin_transaction(sqlfs_t *sqlfs)
 {
     /* begin immediate will immediately obtain a reserved lock on the
@@ -314,86 +404,99 @@ static int begin_transaction(sqlfs_t *sqlfs)
     */
     const char *cmd = "begin immediate;";
 
+    sqlfs_t *s = get_sqlfs(sqlfs);
     sqlite3_stmt *stmt;
     const char *tail;
-    int r = SQLITE_OK;
+    int r;
 
-    if (get_sqlfs(sqlfs)->transaction_level == 0)
+    if (s->transaction_level == 0)
     {
-        int i;
-        SQLITE3_PREPARE(get_sqlfs(sqlfs)->db, cmd, -1,  &stmt,  &tail);
-        for (i = 0; i < 10; i++)
+        s->db_error = SQLITE_OK;
+
+        /* if the application has started a transaction with raw SQL,
+         * then this one is used */
+        if (sqlite3_get_autocommit(s->db))
         {
-            r = sqlite3_step(stmt);
-            if (r != SQLITE_BUSY)
-                break;
+            SQLITE3_PREPARE(s->db, cmd, -1,  &stmt,  &tail);
+            if (r == SQLITE_OK)
+            {
+                r = sql_step_unchecked(stmt);
+                sqlite3_reset(stmt);
+            }
+            else
+            {
+                s->db_error = SQLITE_OK;
+            }
+            if (r != SQLITE_DONE)
+            {
+                show_msg(stderr, "can not begin a transaction: %s\n", sqlite3_errmsg(s->db));
+                return r;
+            }
         }
-        sqlite3_reset(stmt);
-        if (r == SQLITE_DONE)
-            r = SQLITE_OK;
-        if (r == SQLITE_BUSY)
-        {
-            show_msg(stderr, "database is busy!\n");
-            return r;  /* busy, return back */
-        }
-        get_sqlfs(sqlfs)->in_transaction = 1;
+        s->in_transaction = 1;
+        renew_old_statements(s);
     }
-    get_sqlfs(sqlfs)->transaction_level++;
-    return r;
+    s->transaction_level++;
+    return SQLITE_OK;
 }
-
-#undef INDEX
-#define INDEX 101
-
-
-static int commit_transaction(sqlfs_t *sqlfs, int r0)
-{
-    /* commit if r0 is 1
-       rollback if r0 is 0
-    */
-    static const char *cmd1 = "commit;", *cmd2 = "rollback;";
-
-    int r = SQLITE_OK;
-    sqlite3_stmt *stmt, *stmt1, *stmt2;
-    const char *tail;
-
-    SQLITE3_PREPARE(get_sqlfs(sqlfs)->db, cmd1, -1,  &stmt,  &tail);
-
-    stmt1 = stmt;
 
 #undef INDEX
 #define INDEX 102
 
-    SQLITE3_PREPARE(get_sqlfs(sqlfs)->db, cmd2, -1,  &stmt,  &tail);
-    stmt2 = stmt;
+/* Go one level up. On the last level the transaction is finished:
+ *   commit   if r0 is 1 and there was no error
+ *   rollback if r0 is 0 or if anything has failed
+ * Returns SQLITE_OK, or the error if r0 is 1 and nothing was stored. */
+static int commit_transaction(sqlfs_t *sqlfs, int r0)
+{
+    static const char *cmd = "commit;";
 
-    if (r0 != 0)
-        stmt = stmt1;
-    else
-        stmt = stmt2;
+    sqlfs_t *s = get_sqlfs(sqlfs);
+    sqlite3_stmt *stmt;
+    const char *tail;
+    int r = SQLITE_OK;
 
-    if ((get_sqlfs(sqlfs)->transaction_level - 1 == 0) && (get_sqlfs(sqlfs)->in_transaction))
+    if (s->transaction_level <= 0)
     {
-        int i;
-        for (i = 0; i < 10; i++)
-        {
-            r = sqlite3_step(stmt);
-            if (r != SQLITE_BUSY)
-                break;
-        }
-        sqlite3_reset(stmt);
-        if (r == SQLITE_DONE)
-            r = SQLITE_OK;
-        if (r == SQLITE_BUSY)
-        {
-            show_msg(stderr, "database is busy!\n");
-            return r;  /* busy, return back */
-        }
-        //**assert(sqlite3_get_autocommit(get_sqlfs(sqlfs)->db) != 0);*/
-        get_sqlfs(sqlfs)->in_transaction = 0;
+        /* already finished, for example by sqlfs_compact() */
+        return SQLITE_OK;
     }
-    get_sqlfs(sqlfs)->transaction_level--;
 
+    if ((s->transaction_level == 1) && (s->in_transaction))
+    {
+        if (r0 != 0)
+        {
+            r = s->db_error;
+            if (r == SQLITE_OK && sqlite3_get_autocommit(s->db))
+            {
+                /* SQLite has already done a rollback */
+                r = SQLITE_ABORT;
+            }
+            if (r == SQLITE_OK)
+            {
+                SQLITE3_PREPARE(s->db, cmd, -1,  &stmt,  &tail);
+                if (r == SQLITE_OK)
+                {
+                    r = sql_step(s, stmt);
+                    sqlite3_reset(stmt);
+                }
+                /* db_error has the exact reason */
+                r = (r == SQLITE_DONE) ? SQLITE_OK : s->db_error;
+            }
+        }
+
+        /* a rollback is needed if the commit was not wanted or has failed */
+        if (!sqlite3_get_autocommit(s->db))
+        {
+            sqlite3_exec(s->db, "ROLLBACK", NULL, NULL, NULL);
+        }
+        if (r != SQLITE_OK)
+        {
+            show_msg(stderr, "transaction was not stored, error %d\n", r);
+        }
+        s->in_transaction = 0;
+    }
+    s->transaction_level--;
     return r;
 }
 
@@ -445,6 +548,7 @@ static int break_transaction(sqlfs_t *sqlfs, int r0)
         }
         //**assert(sqlite3_get_autocommit(get_sqlfs(sqlfs)->db) != 0);*/
         get_sqlfs(sqlfs)->in_transaction = 0;
+        get_sqlfs(sqlfs)->db_error = SQLITE_OK;
     }
 
     return r;
@@ -467,7 +571,7 @@ static __inline__ int get_current_free_pages(sqlfs_t *sqlfs)
         return -1;
     }
 
-    r = sql_step(stmt);
+    r = sql_step_unchecked(stmt);
     if (r != SQLITE_ROW)
     {
         if (r != SQLITE_DONE)
@@ -505,7 +609,7 @@ static __inline__ int get_current_max_inode(sqlfs_t *sqlfs)
     }
 
 
-    r = sql_step(stmt);
+    r = sql_step(get_sqlfs(sqlfs), stmt);
     if (r != SQLITE_ROW)
     {
         if (r != SQLITE_DONE)
@@ -538,7 +642,7 @@ static int key_exists(sqlfs_t *sqlfs, const char *key, size_t *size)
 
 
     sqlite3_bind_text(stmt, 1, key, -1, SQLITE_STATIC);
-    r = sql_step(stmt);
+    r = sql_step(get_sqlfs(sqlfs), stmt);
     if (r != SQLITE_ROW)
     {
         if (r != SQLITE_DONE)
@@ -576,7 +680,7 @@ static int key_is_dir(sqlfs_t *sqlfs, const char *key)
     }
 
     sqlite3_bind_text(stmt, 1, key, -1, SQLITE_STATIC);
-    r = sql_step(stmt);
+    r = sql_step(get_sqlfs(sqlfs), stmt);
     if (r != SQLITE_ROW)
     {
         if (r != SQLITE_DONE)
@@ -657,7 +761,7 @@ static int key_modified(sqlfs_t *sqlfs, const char *key)
     sqlite3_bind_int64(stmt, 2, now);
     sqlite3_bind_int64(stmt, 3, now);
     sqlite3_bind_text(stmt, 4, key, -1, SQLITE_STATIC);
-    r = sql_step(stmt);
+    r = sql_step(get_sqlfs(sqlfs), stmt);
     if (r != SQLITE_DONE)
     {
         show_msg(stderr, "%s\n", sqlite3_errmsg(get_sqlfs(sqlfs)->db));
@@ -691,7 +795,7 @@ static int remove_key(sqlfs_t *sqlfs, const char *key)
         return r;
     }
     sqlite3_bind_text(stmt, 1, key, -1, SQLITE_STATIC);
-    r = sql_step(stmt);
+    r = sql_step(get_sqlfs(sqlfs), stmt);
     if (r != SQLITE_DONE)
     {
         show_msg(stderr, "%s\n", sqlite3_errmsg(get_sqlfs(sqlfs)->db));
@@ -716,7 +820,7 @@ static int remove_key(sqlfs_t *sqlfs, const char *key)
             return r;
         }
         sqlite3_bind_text(stmt, 1, key, -1, SQLITE_STATIC);
-        r = sql_step(stmt);
+        r = sql_step(get_sqlfs(sqlfs), stmt);
         if (r != SQLITE_DONE)
         {
             show_msg(stderr, "%s\n", sqlite3_errmsg(get_sqlfs(sqlfs)->db));
@@ -758,7 +862,7 @@ static int remove_key_subtree(sqlfs_t *sqlfs, const char *key)
         return r;
     }
     sqlite3_bind_text(stmt, 1, pattern, -1, SQLITE_STATIC);
-    r = sql_step(stmt);
+    r = sql_step(get_sqlfs(sqlfs), stmt);
     if (r != SQLITE_DONE)
     {
         show_msg(stderr, "%s\n", sqlite3_errmsg(get_sqlfs(sqlfs)->db));
@@ -784,7 +888,7 @@ static int remove_key_subtree(sqlfs_t *sqlfs, const char *key)
             return r;
         }
         sqlite3_bind_text(stmt, 1, pattern, -1, SQLITE_STATIC);
-        r = sql_step(stmt);
+        r = sql_step(get_sqlfs(sqlfs), stmt);
         if (r != SQLITE_DONE)
         {
             show_msg(stderr, "%s\n", sqlite3_errmsg(get_sqlfs(sqlfs)->db));
@@ -835,7 +939,7 @@ static int remove_key_subtree_with_exclusion(sqlfs_t *sqlfs, const char *key, co
     }
     sqlite3_bind_text(stmt, 1, pattern, -1, SQLITE_STATIC);
     sqlite3_bind_text(stmt, 2, n_pattern, -1, SQLITE_STATIC);
-    r = sql_step(stmt);
+    r = sql_step(get_sqlfs(sqlfs), stmt);
     if (r != SQLITE_DONE)
     {
         show_msg(stderr, "%s\n", sqlite3_errmsg(get_sqlfs(sqlfs)->db));
@@ -862,7 +966,7 @@ static int remove_key_subtree_with_exclusion(sqlfs_t *sqlfs, const char *key, co
         }
         sqlite3_bind_text(stmt, 1, pattern, -1, SQLITE_STATIC);
         sqlite3_bind_text(stmt, 2, n_pattern, -1, SQLITE_STATIC);
-        r = sql_step(stmt);
+        r = sql_step(get_sqlfs(sqlfs), stmt);
         if (r != SQLITE_DONE)
         {
             show_msg(stderr, "%s\n", sqlite3_errmsg(get_sqlfs(sqlfs)->db));
@@ -890,7 +994,7 @@ static int remove_key_subtree_with_exclusion(sqlfs_t *sqlfs, const char *key, co
             return r;
         }
         sqlite3_bind_text(stmt, 1, n_pattern, -1, SQLITE_STATIC);
-        r = sql_step(stmt);
+        r = sql_step(get_sqlfs(sqlfs), stmt);
         if (r != SQLITE_ROW)
         {
             if (r == SQLITE_BUSY)
@@ -939,7 +1043,7 @@ static int rename_key(sqlfs_t *sqlfs, const char *old, const char *new)
     }
     sqlite3_bind_text(stmt, 1, new, -1, SQLITE_STATIC);
     sqlite3_bind_text(stmt, 2, old, -1, SQLITE_STATIC);
-    r = sql_step(stmt);
+    r = sql_step(get_sqlfs(sqlfs), stmt);
     if (r != SQLITE_DONE)
     {
         show_msg(stderr, "%s\n", sqlite3_errmsg(get_sqlfs(sqlfs)->db));
@@ -967,7 +1071,7 @@ static int rename_key(sqlfs_t *sqlfs, const char *old, const char *new)
         }
         sqlite3_bind_text(stmt, 1, new, -1, SQLITE_STATIC);
         sqlite3_bind_text(stmt, 2, old, -1, SQLITE_STATIC);
-        r = sql_step(stmt);
+        r = sql_step(get_sqlfs(sqlfs), stmt);
         if (r != SQLITE_DONE)
         {
             show_msg(stderr, "%s\n", sqlite3_errmsg(get_sqlfs(sqlfs)->db));
@@ -1017,7 +1121,7 @@ static int get_dir_children_num(sqlfs_t *sqlfs, const char *path)
 
         while (1)
         {
-            r = sql_step(stmt);
+            r = sql_step(get_sqlfs(sqlfs), stmt);
             if (r == SQLITE_ROW)
             {
                 t = (const char *)sqlite3_column_text(stmt, 0);
@@ -1130,7 +1234,7 @@ static int get_permission_data(sqlfs_t *sqlfs, const char *key, gid_t *gid, uid_
         show_msg(stderr, "%s\n", sqlite3_errmsg(get_sqlfs(sqlfs)->db));
 
     }
-    r = sql_step(stmt);
+    r = sql_step(get_sqlfs(sqlfs), stmt);
     if (r != SQLITE_ROW)
     {
         if (r != SQLITE_DONE)
@@ -1190,7 +1294,7 @@ static int get_attr(sqlfs_t *sqlfs, const char *key, key_attr *attr)
         show_msg(stderr, "%s\n", sqlite3_errmsg(get_sqlfs(sqlfs)->db));
 
     }
-    r = sql_step(stmt);
+    r = sql_step(get_sqlfs(sqlfs), stmt);
     if (r != SQLITE_ROW)
     {
         if (r != SQLITE_DONE)
@@ -1231,11 +1335,16 @@ static int set_attr(sqlfs_t *sqlfs, const char *key, const key_attr *attr)
     const char *tail;
     sqlite3_stmt *stmt;
     int mode = attr->mode;
+    int commit_result;
     static const char *cmd1 = "insert or ignore into meta_data (key) VALUES ( :key ) ; ";
     static const char *cmd2 = "update meta_data set type = :type, mode = :mode, uid = :uid, gid = :gid,"
                               "atime = :atime, mtime = :mtime, ctime = :ctime,  size = :size, inode = :inode, block_size = :block_size where key = :key; ";
 
-    begin_transaction(get_sqlfs(sqlfs));
+    r = begin_transaction(get_sqlfs(sqlfs));
+    if (r != SQLITE_OK)
+    {
+        return r;
+    }
     if (!strcmp(attr->type, TYPE_DIR))
         mode |= S_IFDIR;
     else if (!strcmp(attr->type, TYPE_SYM_LINK))
@@ -1251,7 +1360,7 @@ static int set_attr(sqlfs_t *sqlfs, const char *key, const key_attr *attr)
         return r;
     }
     sqlite3_bind_text(stmt, 1, key, -1, SQLITE_STATIC);
-    r = sql_step(stmt);
+    r = sql_step(get_sqlfs(sqlfs), stmt);
     sqlite3_reset(stmt);
 
 
@@ -1278,7 +1387,7 @@ static int set_attr(sqlfs_t *sqlfs, const char *key, const key_attr *attr)
     sqlite3_bind_int(stmt, 10, BLOCK_SIZE);
 
     sqlite3_bind_text(stmt, 11, attr->path, -1, SQLITE_STATIC);
-    r = sql_step(stmt);
+    r = sql_step(get_sqlfs(sqlfs), stmt);
 
 
     if (r != SQLITE_DONE)
@@ -1291,7 +1400,11 @@ static int set_attr(sqlfs_t *sqlfs, const char *key, const key_attr *attr)
     sqlite3_reset(stmt);
     key_modified(sqlfs, key);
     /*ensure_parent_existence(sqlfs, key);*/
-    commit_transaction(get_sqlfs(sqlfs), 1);
+    commit_result = commit_transaction(get_sqlfs(sqlfs), 1);
+    if (r == SQLITE_OK)
+    {
+        r = commit_result;
+    }
     return r;
 }
 
@@ -1316,7 +1429,7 @@ static int key_set_times(sqlfs_t *sqlfs, const char *key, time_t atime, time_t m
     sqlite3_bind_int64(stmt, 1, atime);
     sqlite3_bind_int64(stmt, 2, mtime);
     sqlite3_bind_text(stmt, 3, key, -1, SQLITE_STATIC);
-    r = sql_step(stmt);
+    r = sql_step(get_sqlfs(sqlfs), stmt);
     if (r != SQLITE_DONE)
     {
         show_msg(stderr, "%s\n", sqlite3_errmsg(get_sqlfs(sqlfs)->db));
@@ -1354,7 +1467,7 @@ static int key_set_type(sqlfs_t *sqlfs, const char *key, const char *type)
         }
         sqlite3_bind_text(stmt, 1, type, -1, SQLITE_STATIC);
         sqlite3_bind_text(stmt, 2, key, -1, SQLITE_STATIC);
-        r = sql_step(stmt);
+        r = sql_step(get_sqlfs(sqlfs), stmt);
         if (r != SQLITE_DONE)
         {
             show_msg(stderr, "%s\n", sqlite3_errmsg(get_sqlfs(sqlfs)->db));
@@ -1392,7 +1505,7 @@ static int get_value_block(sqlfs_t *sqlfs, const char *key, char *data, size_t b
     }
     sqlite3_bind_text(stmt, 1, key, -1, SQLITE_STATIC);
     sqlite3_bind_int(stmt, 2, block_no);
-    r = sql_step(stmt);
+    r = sql_step(get_sqlfs(sqlfs), stmt);
     if (r != SQLITE_ROW)
     {
         if (r != SQLITE_DONE)
@@ -1441,7 +1554,7 @@ static int set_value_block(sqlfs_t *sqlfs, const char *key, const char *data, si
         }
         sqlite3_bind_text(stmt, 1, key, -1, SQLITE_STATIC);
         sqlite3_bind_int(stmt, 2, block_no);
-        r = sql_step(stmt);
+        r = sql_step(get_sqlfs(sqlfs), stmt);
         if (r != SQLITE_DONE)
         {
             show_msg(stderr, "%s\n", sqlite3_errmsg(get_sqlfs(sqlfs)->db));
@@ -1468,7 +1581,7 @@ static int set_value_block(sqlfs_t *sqlfs, const char *key, const char *data, si
     }
     sqlite3_bind_text(stmt, 1, key, -1, SQLITE_STATIC);
     sqlite3_bind_int(stmt, 2, block_no);
-    r = sql_step(stmt);
+    r = sql_step(get_sqlfs(sqlfs), stmt);
     sqlite3_reset(stmt);
 
     if (r == SQLITE_BUSY)
@@ -1491,7 +1604,7 @@ static int set_value_block(sqlfs_t *sqlfs, const char *key, const char *data, si
     sqlite3_bind_blob(stmt, 1, data, size, SQLITE_STATIC);
     sqlite3_bind_text(stmt, 2, key, -1, SQLITE_STATIC);
     sqlite3_bind_int(stmt, 3, block_no);
-    r = sql_step(stmt);
+    r = sql_step(get_sqlfs(sqlfs), stmt);
 
 
     if (r != SQLITE_DONE)
@@ -1530,7 +1643,7 @@ static int get_value(sqlfs_t *sqlfs, const char *key, key_value *value, size_t b
         return r;
     }
     sqlite3_bind_text(stmt, 1, key, -1, SQLITE_STATIC);
-    r = sql_step(stmt);
+    r = sql_step(get_sqlfs(sqlfs), stmt);
     if (r != SQLITE_ROW)
     {
         if (r != SQLITE_DONE)
@@ -1624,7 +1737,7 @@ static int set_value(sqlfs_t *sqlfs, const char *key, const key_value *value, si
     sqlite3_bind_text(stmt, 1, key, -1, SQLITE_STATIC);
     if (r != SQLITE_OK)
         show_msg(stderr, "%s\n", sqlite3_errmsg(get_sqlfs(sqlfs)->db));
-    r = sql_step(stmt);
+    r = sql_step(get_sqlfs(sqlfs), stmt);
     if (r != SQLITE_ROW)
     {
         if (r != SQLITE_DONE)
@@ -1655,7 +1768,7 @@ static int set_value(sqlfs_t *sqlfs, const char *key, const key_value *value, si
         return r;
     }
     sqlite3_bind_text(stmt, 1, key, -1, SQLITE_STATIC);
-    r = sql_step(stmt);
+    r = sql_step(get_sqlfs(sqlfs), stmt);
     sqlite3_reset(stmt);
 
     if (r == SQLITE_BUSY)
@@ -1755,7 +1868,7 @@ static int set_value(sqlfs_t *sqlfs, const char *key, const key_value *value, si
     }
     sqlite3_bind_int64(stmt, 1, (end > current_file_size) ? end : current_file_size);
     sqlite3_bind_text(stmt, 2, key, -1, SQLITE_STATIC);
-    r = sql_step(stmt);
+    r = sql_step(get_sqlfs(sqlfs), stmt);
     sqlite3_reset(stmt);
     if (r == SQLITE_DONE)
         r = SQLITE_OK;
@@ -1821,7 +1934,7 @@ static int key_shorten_value(sqlfs_t *sqlfs, const char *key, size_t new_length)
         {
             sqlite3_bind_text(stmt, 1, key, -1, SQLITE_STATIC);
             sqlite3_bind_int(stmt, 2, block_no);
-            r = sql_step(stmt);
+            r = sql_step(get_sqlfs(sqlfs), stmt);
             /*if (r != SQLITE_DONE)
             {
                 show_msg(stderr, "%s\n", sqlite3_errmsg(get_sqlfs(sqlfs)->db));
@@ -1851,7 +1964,7 @@ static int key_shorten_value(sqlfs_t *sqlfs, const char *key, size_t new_length)
         {
             sqlite3_bind_int64(stmt, 1, new_length);
             sqlite3_bind_text(stmt, 2, key, -1, SQLITE_STATIC);
-            r = sql_step(stmt);
+            r = sql_step(get_sqlfs(sqlfs), stmt);
             sqlite3_reset(stmt);
             if (r == SQLITE_DONE)
                 r = SQLITE_OK;
@@ -2259,7 +2372,7 @@ int sqlfs_proc_readdir(sqlfs_t *sqlfs, const char *path, void *buf, fuse_fill_di
 
         while (1)
         {
-            r = sql_step(stmt);
+            r = sql_step(get_sqlfs(sqlfs), stmt);
             if (r == SQLITE_ROW)
             {
                 t = (const char *)sqlite3_column_text(stmt, 0);
@@ -2528,7 +2641,7 @@ static int rename_dir_children(sqlfs_t *sqlfs, const char *old, const char *new)
     else
     {
         sqlite3_bind_text(stmt, 1, pattern, -1, SQLITE_STATIC);
-        r = sql_step(stmt);
+        r = sql_step(get_sqlfs(sqlfs), stmt);
         if (r != SQLITE_ROW)
         {
             result = (r == SQLITE_BUSY) ? -EBUSY : -EIO;
@@ -2557,7 +2670,7 @@ static int rename_dir_children(sqlfs_t *sqlfs, const char *old, const char *new)
         sqlite3_bind_text(stmt, 1, pattern, -1, SQLITE_STATIC);
         while (1)
         {
-            r = sql_step(stmt);
+            r = sql_step(get_sqlfs(sqlfs), stmt);
             if (r == SQLITE_ROW)
             {
                 child_path = (const char *)sqlite3_column_text(stmt, 0);
@@ -3552,7 +3665,7 @@ int sqlfs_list_keys(sqlfs_t *sqlfs, const char *pattern, void *buf, fuse_fill_di
 
         while (1)
         {
-            r = sql_step(stmt);
+            r = sql_step(get_sqlfs(sqlfs), stmt);
             if (r == SQLITE_ROW)
             {
                 t = (const char *)sqlite3_column_text(stmt, 0);
@@ -4079,13 +4192,15 @@ int sqlfs_compact(sqlfs_t *sqlfs)
         return SQLITE_ERROR;
     /* VACUUM cannot run from within a transaction: commit this thread's
      * pending transaction first, like DB4S releases all savepoints.
-     * commit_transaction() returns BUSY without lowering the level, so
-     * return on BUSY instead of looping forever. Every other outcome
-     * lowers transaction_level by one, so this loop always ends. */
+     * commit_transaction() always lowers transaction_level by one, so
+     * this loop always ends. */
     while (s->transaction_level > 0)
     {
-        if (commit_transaction(s, 1) == SQLITE_BUSY)
-            return SQLITE_BUSY;
+        int commit_result = commit_transaction(s, 1);
+        if (commit_result != SQLITE_OK)
+        {
+            return commit_result;
+        }
     }
     int r = sqlite3_exec(s->db, "VACUUM;", NULL, NULL, NULL);
     if (r == SQLITE_OK)
@@ -4188,7 +4303,7 @@ char *sqlfs_query_json(sqlfs_t *sqlfs, const char *sql)
     sqlite3_str_appendall(out, "[");
     int ncols = sqlite3_column_count(stmt);
     int row = 0;
-    while ((r = sql_step(stmt)) == SQLITE_ROW)
+    while ((r = sql_step_unchecked(stmt)) == SQLITE_ROW)
     {
         if (row++)
             sqlite3_str_appendall(out, ",");
