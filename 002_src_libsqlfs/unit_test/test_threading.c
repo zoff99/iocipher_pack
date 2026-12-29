@@ -43,6 +43,13 @@ static void *thread_mkdir(void *arg) {
 static bool t_concurrent_mkdir(void) {
     unlink(DB); unlink(DB "-wal"); unlink(DB "-shm"); unlink(DB "-journal");
 
+    /* Open once before the threads start, like an app does when it mounts.
+     * The very first open initializes SQLCipher and creates the database,
+     * and that does not work on many threads at the same time. */
+    sqlfs_t *fs_init = NULL;
+    sqlfs_open(DB, &fs_init);
+    sqlfs_close(fs_init);
+
     const int NUM_THREADS = 8;
     pthread_t threads[NUM_THREADS];
     thread_arg_t args[NUM_THREADS];
@@ -281,10 +288,13 @@ static void *thread_reader(void *arg) {
     struct fuse_file_info fi = {0};
     int reads = 0;
 
-    while (!writer_done && reads < 200) {
+    /* Read at least once: opening an encrypted database is slow, so the
+     * writer can be done before this thread starts to read. */
+    do
+    {
         int rc = sqlfs_proc_read(fs, "/rw_file.txt", buf, sizeof(buf), 0, &fi);
         if (rc > 0) reads++;
-    }
+    } while (!writer_done && reads < 200);
     ta->success = (reads > 0);
     sqlfs_close(fs);
     return NULL;
