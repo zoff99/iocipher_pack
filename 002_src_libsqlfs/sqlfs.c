@@ -2121,6 +2121,11 @@ int sqlfs_proc_readlink(sqlfs_t *sqlfs, const char *path, char *buf, size_t size
     key_attr attr = { 0, 0, 0, 0, 0, 0, 0, 0, 0, 0 };
     key_value value = { 0, 0 };
     int r, result = 0;
+    /* there must be room for the 0 byte at the end */
+    if (size == 0)
+    {
+        return -EINVAL;
+    }
     begin_transaction(get_sqlfs(sqlfs));
     CHECK_PARENT_PATH(path);
     CHECK_READ(path);
