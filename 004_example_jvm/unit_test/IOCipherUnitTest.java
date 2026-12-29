@@ -79,6 +79,7 @@ public class IOCipherUnitTest {
         // only lazily; TestUnmountCleanup then remounts (fresh cache).
         // =============================================
         TestCompact.run();
+        TestFullDatabase.run();
         TestRawSql.run();
 
         // Must run LAST: it unmounts and remounts the shared container
