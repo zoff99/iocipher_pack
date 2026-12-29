@@ -2773,7 +2773,9 @@ int sqlfs_proc_truncate(sqlfs_t *sqlfs, const char *path, sqlfs_off_t size)
         result = -ENOENT;
     else if (i == 2)
         result = -EBUSY;
-    if (i == 0 || i == 2)
+    else if (key_is_dir(get_sqlfs(sqlfs), path) == 1)
+        result = -EISDIR;
+    if (result != 0)
     {
         commit_transaction(get_sqlfs(sqlfs), 1);
         return result;
