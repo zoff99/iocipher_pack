@@ -120,7 +120,8 @@ static jlong File_lastModifiedImpl(JNIEnv* env, jclass cls, jstring javaPath) {
     sqlfs_proc_getattr(0, path, &sb);
     (*env)->ReleaseStringUTFChars(env, javaPath, path);
 
-    return (jlong)((long)sb.st_mtime * 1000L);
+    /* "long" has only 32 bits on Windows, but jlong always has 64 bits */
+    return (jlong)sb.st_mtime * 1000;
 }
 
 static jboolean File_setLastModifiedImpl(JNIEnv* env, jclass cls, jstring javaPath, jlong ms) {
