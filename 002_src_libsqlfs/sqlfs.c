@@ -3025,7 +3025,8 @@ int sqlfs_proc_read(sqlfs_t *sqlfs, const char *path, char *buf, size_t size, sq
         return -EBUSY;
     }
 
-    if ((size_t) offset >= existing_size) /* nothing to read */
+    /* get_value() would read the whole file if size and offset are 0 */
+    if ((size == 0) || ((size_t) offset >= existing_size)) /* nothing to read */
     {
         result = 0;
     }
