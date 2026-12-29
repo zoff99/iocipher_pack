@@ -165,6 +165,7 @@ typedef struct {
     char** entries;
     int count;
     int capacity;
+    int out_of_memory; // 1 if at least one name could not be stored
 } DirEntries;
 
 /* FUSE filler() function for use with the FUSE style readdir() that
@@ -181,6 +182,7 @@ static int fill_dir(void *buf, const char *name, const sqlfs_stat *statp, sqlfs_
         int new_capacity = entries->capacity * 2;
         char** new_entries = realloc(entries->entries, new_capacity * sizeof(char*));
         if (new_entries == NULL) {
+            entries->out_of_memory = 1;
             return 1;  // Error
         }
         entries->entries = new_entries;
@@ -189,7 +191,8 @@ static int fill_dir(void *buf, const char *name, const sqlfs_stat *statp, sqlfs_
 
     entries->entries[entries->count] = strdup(name);
     if (entries->entries[entries->count] == NULL) {
-        return 0;  // Error (HINT: in the original it always return 0, even on error. so we keep this behaviour)
+        entries->out_of_memory = 1;
+        return 1;  // Error
     }
     entries->count++;
 
@@ -215,7 +218,7 @@ static jobjectArray File_listImpl(JNIEnv* env, jclass cls, jstring javaPath) {
         return NULL;
     }
 
-    DirEntries entries = {NULL, 0, 16};
+    DirEntries entries = {NULL, 0, 16, 0};
     // using FUSE readdir in old getdir() style which gives us the whole thing at once
     entries.entries = malloc(entries.capacity * sizeof(char*));
     if (entries.entries == NULL) {
@@ -227,7 +230,7 @@ static jobjectArray File_listImpl(JNIEnv* env, jclass cls, jstring javaPath) {
 
     (*env)->ReleaseStringUTFChars(env, javaPath, path);
 
-    if (error != 0)
+    if ((error != 0) || (entries.out_of_memory != 0))
     {
         // The list may be incomplete, so do not return it.
         // The Java API wants null if a directory can not be listed.
