@@ -1820,6 +1820,12 @@ static int check_parent_access(sqlfs_t *sqlfs, const char *path)
     char ppath[PATH_MAX];
     int r, result = 0;
 
+    /* the path must fit into the buffers that are used below */
+    if (strlen(path) >= PATH_MAX)
+    {
+        return -ENAMETOOLONG;
+    }
+
     begin_transaction(get_sqlfs(sqlfs));
     r = get_parent_path(path, ppath);
     if (r == SQLITE_OK)
@@ -1840,6 +1846,12 @@ static int check_parent_write(sqlfs_t *sqlfs, const char *path)
     char ppath[PATH_MAX];
 
     int r, result = 0;
+
+    /* the path must fit into the buffers that are used below */
+    if (strlen(path) >= PATH_MAX)
+    {
+        return -ENAMETOOLONG;
+    }
 
     begin_transaction(get_sqlfs(sqlfs));
     r = get_parent_path(path, ppath);
