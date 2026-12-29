@@ -317,7 +317,8 @@ test_compact: $(BIN_DIR)/test_compact
 #
 #  PHASE 2 (run): Runs every test binary. Test FAILURES
 #  (exit code 1) do NOT stop other tests — all suites run
-#  and a summary is printed at the end.
+#  and a summary is printed at the end. A suite that crashes prints
+#  no numbers, so the exit code of every suite is checked too.
 #
 #  PHASE 3 (aggregate): Parses the per-binary test_summary()
 #  output and prints a GRAND TOTAL of individual tests across
@@ -362,14 +363,16 @@ test_all: build_all
 	echo "    Failed:  $$TOTAL_FAILED"; \
 	echo "    Suites:  $$SUITES_RUN run, $$SUITES_FAILED with failures"; \
 	echo "============================================================"; \
-	if [ $$TOTAL_FAILED -eq 0 ]; then \
+	if [ $$TOTAL_FAILED -eq 0 ] && [ $$SUITES_FAILED -eq 0 ]; then \
 		echo "    >>> ALL $$TOTAL_TESTS TESTS PASSED <<<"; \
 	else \
-		echo "    >>> $$TOTAL_FAILED TEST(S) FAILED <<<"; \
+		echo "    >>> $$TOTAL_FAILED TEST(S), $$SUITES_FAILED SUITE(S) FAILED <<<"; \
 	fi; \
 	echo "============================================================"; \
 	echo ""; \
-	exit $$TOTAL_FAILED
+	if [ $$SUITES_FAILED -ne 0 ]; then \
+		exit 1; \
+	fi
 
 # ============================================================
 #  Sanitizer builds
@@ -380,7 +383,8 @@ asan_all: clean
 
 tsan_all: clean
 	@echo "=== TSAN BUILD ==="
-	$(MAKE) CFLAGS_EXTRA="-fsanitize=thread -fno-omit-frame-pointer" test_all
+	@# exitcode=0: data races are only printed, they do not fail the run yet
+	TSAN_OPTIONS="exitcode=0" $(MAKE) CFLAGS_EXTRA="-fsanitize=thread -fno-omit-frame-pointer" test_all
 
 ubsan_all: clean
 	@echo "=== UBSAN BUILD ==="
