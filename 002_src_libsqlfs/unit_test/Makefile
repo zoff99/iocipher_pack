@@ -34,6 +34,7 @@
 #   make test_instances        - per thread instance and close_all tests
 #   make test_crash_recovery   - kill the process and check the database
 #   make test_known_bugs       - known bugs of sqlfs.c, each test fails until fixed
+#   make test_fault_injection  - every call to SQLite fails once
 #   make asan_all              - all tests with AddressSanitizer
 #   make tsan_all              - all tests with ThreadSanitizer
 #   make ubsan_all             - all tests with UBSanitizer
@@ -97,7 +98,8 @@ ALL_BINS := $(BIN_DIR)/test_open_close \
             $(BIN_DIR)/test_errors \
             $(BIN_DIR)/test_instances \
             $(BIN_DIR)/test_crash_recovery \
-            $(BIN_DIR)/test_known_bugs
+            $(BIN_DIR)/test_known_bugs \
+            $(BIN_DIR)/test_fault_injection
 
 .PHONY: all test_all test_open_close test_directory test_file_io \
         test_transaction test_attributes test_rename test_readdir \
@@ -111,6 +113,7 @@ ALL_BINS := $(BIN_DIR)/test_open_close \
         test_instances \
         test_crash_recovery \
         test_known_bugs \
+        test_fault_injection \
         asan_all tsan_all ubsan_all clean build_all objs
 
 all: test_all
@@ -266,6 +269,12 @@ $(BIN_DIR)/test_known_bugs: test_known_bugs.c objs | $(BIN_DIR)
 	$(CC) $(CFLAGS) $(CFLAGS_EXTRA) $< $(BUILD_DIR)/sqlfs.o $(BUILD_DIR)/sqlite3.o -o $@ $(LDLIBS)
 	@echo "  -> $@"
 
+# This test includes ../sqlfs.c, so it must not be linked with sqlfs.o
+$(BIN_DIR)/test_fault_injection: test_fault_injection.c $(SQLFS_C) objs | $(BIN_DIR)
+	@echo "=== Building test_fault_injection ==="
+	$(CC) $(CFLAGS) $(CFLAGS_EXTRA) $< $(BUILD_DIR)/sqlite3.o -o $@ $(LDLIBS)
+	@echo "  -> $@"
+
 # ============================================================
 #  Build ALL binaries (fails fast on compile errors)
 # ============================================================
@@ -419,6 +428,12 @@ test_known_bugs: $(BIN_DIR)/test_known_bugs
 	@echo "  Running: Known Bugs"
 	@echo "============================================================"
 	./$(BIN_DIR)/test_known_bugs
+
+test_fault_injection: $(BIN_DIR)/test_fault_injection
+	@echo ""; echo "============================================================"
+	@echo "  Running: Fault Injection Tests"
+	@echo "============================================================"
+	./$(BIN_DIR)/test_fault_injection
 
 # ============================================================
 #  Run ALL tests
