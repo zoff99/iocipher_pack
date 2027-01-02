@@ -53,6 +53,7 @@ public class IOCipherUnitTest {
         TestLargeFileReadWrite.run();
         TestLargeFileScanner.run();
         TestFileAttributes.run();
+        TestOpenKeepsDate.run();
         TestFilePathMethods.run();
         TestFileFilters.run();
         TestFileAppending.run();
