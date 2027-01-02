@@ -4404,6 +4404,26 @@ static void append_json_string(sqlite3_str *out, const char *s)
     sqlite3_str_appendchar(out, 1, '"');
 }
 
+/* Like strtod(), but text must always use a point, like in "2.5".
+ * strtod() expects a comma in some languages, for example in German. Then it
+ * would stop at the point and read "2.5" as 2. */
+static double text_to_double(const char *text)
+{
+    char example[16];
+    char copy[64];
+
+    /* this prints "0.0" or "0,0", so example[1] is what strtod() expects */
+    snprintf(example, sizeof(example), "%.1f", 0.0);
+    snprintf(copy, sizeof(copy), "%s", text);
+
+    char *point = strchr(copy, '.');
+    if (point != NULL)
+    {
+        *point = example[1];
+    }
+    return strtod(copy, NULL);
+}
+
 /* Append a floating point number to out, so that it is valid JSON. */
 static void append_json_double(sqlite3_str *out, double value)
 {
@@ -4419,7 +4439,7 @@ static void append_json_double(sqlite3_str *out, double value)
     /* "%f" has 6 digits after the point. If that is not enough, for
      * example for 0.0000001, then write all digits. */
     sqlite3_snprintf(sizeof(text), text, "%f", value);
-    if (strtod(text, NULL) != value)
+    if (text_to_double(text) != value)
     {
         sqlite3_snprintf(sizeof(text), text, "%!.17g", value);
     }
