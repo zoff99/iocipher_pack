@@ -7,6 +7,7 @@
  */
 #include <unistd.h>
 #include <fcntl.h>
+#include <locale.h>
 #include "test_framework.h"
 #include "../sqlfs.h"
 
@@ -146,6 +147,22 @@ static bool t_free_string_null_is_safe(void) {
     return true;
 }
 
+/* a German locale uses a comma in numbers, but JSON always needs a point */
+static bool t_query_numbers_with_german_locale(void) {
+    if (setlocale(LC_NUMERIC, "de_AT.UTF-8") == NULL
+            && setlocale(LC_NUMERIC, "de_DE.UTF-8") == NULL) {
+        printf("    skipped, no German locale is installed\n");
+        return true;
+    }
+    setup();
+    char *json = sqlfs_query_json(fs, "SELECT 2.5 AS a, 0.0000001 AS b");
+    setlocale(LC_NUMERIC, "C");
+    T_ASSERT_STR_EQ(json, "[{\"a\":2.500000,\"b\":1.0e-07}]", "same JSON as without a locale");
+    sqlfs_free_string(json);
+    teardown();
+    return true;
+}
+
 /* ── main ─────────────────────────────────────────────────────── */
 int main(void)
 {
@@ -160,6 +177,7 @@ int main(void)
     RUN_TEST(t_query_empty_result);
     RUN_TEST(t_query_types_and_null);
     RUN_TEST(t_query_string_escaping);
+    RUN_TEST(t_query_numbers_with_german_locale);
     RUN_TEST(t_many_rows_and_limit);
     SUITE_END();
 
