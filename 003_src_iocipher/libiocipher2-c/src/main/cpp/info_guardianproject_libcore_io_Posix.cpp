@@ -325,7 +325,9 @@ static jobject Posix_open(JNIEnv* env, jobject, jstring javaPath, jint flags, ji
         throwErrnoException(env, "open", result);
         return NULL;
     } else {
-        sqlfs_proc_chmod(0, path.c_str(), mode);
+        // Do not call sqlfs_proc_chmod() here, it sets the "last modified" date
+        // to now, even if the file is only opened for reading.
+        // sqlfs_proc_create() has already stored the mode of a new file.
         return jniCreateFileDescriptor(env, javaPath);
     }
 }
